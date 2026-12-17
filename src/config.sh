@@ -287,6 +287,7 @@ parse_arguments() {
                 ;;
             --captive-port)
                 [[ -z "${2:-}" ]] && error "Missing argument for $1"
+                validate_port "$2" || error "Invalid captive portal port: $2 (expected 1-65535)"
                 DEFAULTS[CAPTIVE_PORT]="$2"
                 ARG[CAPTIVE_PORT]=1
                 DEFAULTS[CAPTIVE_PORTAL]=true

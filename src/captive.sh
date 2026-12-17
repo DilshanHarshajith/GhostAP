@@ -442,6 +442,12 @@ configure_captive_portal() {
         fi
     fi
 
+    if ! validate_port "${DEFAULTS[CAPTIVE_PORT]}"; then
+        warn "Invalid captive portal port: ${DEFAULTS[CAPTIVE_PORT]} (expected 1-65535)"
+        DEFAULTS[CAPTIVE_PORTAL]=false
+        return 1
+    fi
+
     # ── conflict checks ───────────────────────────────────────────────────────
     if [[ "${DEFAULTS[DNS_SPOOFING]}" == true ]]; then
         warn "Captive portal and DNS spoofing both hijack DNS — DNS spoofing entries may interfere."
