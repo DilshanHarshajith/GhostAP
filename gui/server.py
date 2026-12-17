@@ -253,33 +253,35 @@ class APManager:
 
     # -- lifecycle ---------------------------------------------------------
     def start(self, cfg: dict) -> tuple[bool, str]:
-        with self._lock:
-            if self._proc is not None and self._proc.poll() is None:
-                return False, "Access point is already running."
-
         args = build_args(cfg)
         cmd = _run_prefix() + ["bash", GHOSTAP_SH] + args
 
         env = os.environ.copy()
         env.setdefault("TERM", "dumb")
 
-        try:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=REPO_DIR,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                text=True,
-                bufsize=1,
-                start_new_session=True,
-                env=env,
-            )
-        except OSError as exc:
-            self._last_error = f"Failed to launch GhostAP: {exc}"
-            return False, self._last_error
-
+        # Hold the manager lock across the running check, spawn, and state
+        # assignment so concurrent /api/start requests cannot both pass the
+        # check and launch duplicate GhostAP processes.
         with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                return False, "Access point is already running."
+
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=REPO_DIR,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    text=True,
+                    bufsize=1,
+                    start_new_session=True,
+                    env=env,
+                )
+            except OSError as exc:
+                self._last_error = f"Failed to launch GhostAP: {exc}"
+                return False, self._last_error
+
             self._proc = proc
             self._config = cfg
             self._started_at = time.time()
@@ -312,14 +314,12 @@ class APManager:
     def stop(self) -> tuple[bool, str]:
         with self._lock:
             proc = self._proc
-            already = self._stopping
-        if proc is None or proc.poll() is not None:
-            return False, "Access point is not running."
-        if already:
-            return True, "Already stopping."
-
-        with self._lock:
+            if proc is None or proc.poll() is not None:
+                return False, "Access point is not running."
+            if self._stopping:
+                return True, "Already stopping."
             self._stopping = True
+
         self._bus.publish("[gui] Stopping access point (SIGINT)...")
         try:
             os.killpg(os.getpgid(proc.pid), signal.SIGINT)
