@@ -1,5 +1,56 @@
 #!/bin/bash
 
+declare -g ENCODED_CONFIG_VALUE=""
+declare -g DECODED_CONFIG_VALUE=""
+
+# Encode a config value for single-line KEY="value" storage.
+# Escapes backslash, double-quote, and line/tab control chars so values can
+# never break out of the quoted field or inject additional config keys.
+_config_encode_value() {
+    local value="$1" out="" ch i
+    for ((i=0; i<${#value}; i++)); do
+        ch="${value:i:1}"
+        case "${ch}" in
+            '\') out+='\\' ;;
+            '"') out+='\"' ;;
+            $'\n') out+='\n' ;;
+            $'\r') out+='\r' ;;
+            $'\t') out+='\t' ;;
+            *) out+="${ch}" ;;
+        esac
+    done
+    ENCODED_CONFIG_VALUE="${out}"
+}
+
+# Decode escapes written by _config_encode_value. Unknown escapes are kept
+# verbatim so pre-existing hand-written configs remain compatible.
+_config_decode_value() {
+    local value="$1" out="" ch next i=0 len=${#value}
+    while (( i < len )); do
+        ch="${value:i:1}"
+        if [[ "${ch}" == '\' ]] && (( i + 1 < len )); then
+            next="${value:i+1:1}"
+            case "${next}" in
+                '\') out+='\' ;;
+                '"') out+='"' ;;
+                'n') out+=$'\n' ;;
+                'r') out+=$'\r' ;;
+                't') out+=$'\t' ;;
+                *)
+                    out+="${ch}"
+                    i=$((i+1))
+                    continue
+                    ;;
+            esac
+            i=$((i+2))
+        else
+            out+="${ch}"
+            i=$((i+1))
+        fi
+    done
+    DECODED_CONFIG_VALUE="${out}"
+}
+
 load_config() {
     [[ -f "${CONFIG_FILE}" ]] || return 0
     
@@ -18,13 +69,18 @@ load_config() {
         key="${key#"${key%%[![:space:]]*}"}"
         key="${key%"${key##*[![:space:]]}"}"
 
-        # Trim whitespace and surrounding quotes from value
+        # Trim whitespace then decode surrounding quoted value
         value="${value#"${value%%[![:space:]]*}"}"
         value="${value%"${value##*[![:space:]]}"}"
-        value="${value#\"}"
-        value="${value%\"}"
-        value="${value#\'}"
-        value="${value%\'}"
+        if [[ "${value}" == \"*\" && ${#value} -ge 2 ]]; then
+            value="${value#\"}"
+            value="${value%\"}"
+            _config_decode_value "${value}"
+            value="${DECODED_CONFIG_VALUE}"
+        elif [[ "${value}" == \'*\' && ${#value} -ge 2 ]]; then
+            value="${value#\'}"
+            value="${value%\'}"
+        fi
 
         if [[ -v DEFAULTS[${key}] ]]; then
             # Priority: CLI arguments (ARG) > Config file > Defaults
@@ -60,7 +116,8 @@ save_config() {
 		echo
 
 		while IFS= read -r key; do
-			printf '%s="%s"\n' "$key" "${DEFAULTS[$key]}"
+			_config_encode_value "${DEFAULTS[$key]}"
+			printf '%s="%s"\n' "$key" "${ENCODED_CONFIG_VALUE}"
 		done < <(printf '%s\n' "${!DEFAULTS[@]}" | LC_ALL=C sort)
 	} > "$config_file"
 }

@@ -598,6 +598,32 @@ def list_setups() -> list[str]:
         return []
 
 
+def _encode_conf_value(value: str) -> str:
+    return (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
+
+
+def _decode_conf_value(value: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(value)
+    escapes = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
+    while i < n:
+        ch = value[i]
+        if ch == "\\" and i + 1 < n and value[i + 1] in escapes:
+            out.append(escapes[value[i + 1]])
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def read_setup(name: str) -> dict | None:
     path = _safe_setup_path(name)
     if not path or not os.path.isfile(path):
@@ -610,7 +636,11 @@ def read_setup(name: str) -> dict | None:
                 continue
             key, _, value = line.partition("=")
             key = key.strip()
-            value = value.strip().strip('"').strip("'")
+            value = value.strip()
+            if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+                value = _decode_conf_value(value[1:-1])
+            elif len(value) >= 2 and value[0] == "'" and value[-1] == "'":
+                value = value[1:-1]
             field = CONF_TO_FIELD.get(key)
             if not field:
                 continue
@@ -632,6 +662,8 @@ def write_setup(name: str, cfg: dict) -> str:
         value = cfg.get(field, FIELDS[field])
         if field in BOOL_FIELDS:
             value = "true" if value else "false"
+        else:
+            value = _encode_conf_value(str(value))
         lines.append(f'{key}="{value}"')
     with open(path, "w") as fh:
         fh.write("\n".join(lines) + "\n")
