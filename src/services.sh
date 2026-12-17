@@ -107,7 +107,7 @@ start_services() {
     log "Applying iptables rules..."
     for rule in "${IPTABLES_RULES[@]}"; do
         debug "Executing rule: ${rule}"
-        if ! eval "${rule}" 2>/dev/null; then
+        if ! _run_iptables_rule "${rule}" 2>/dev/null; then
             warn "Failed to add iptables rule: ${rule}"
         else
             log "Added iptables rule: ${rule}"

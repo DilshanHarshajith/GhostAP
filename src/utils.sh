@@ -60,7 +60,7 @@ cleanup() {
     
     for ((i=${#APPLIED_RULES[@]}-1; i>=0; i--)); do
         debug "Removing iptables rule: ${APPLIED_RULES[i]}"
-        eval "${APPLIED_RULES[i]}" 2>/dev/null || ((cleanup_errors++))
+        _run_iptables_rule "${APPLIED_RULES[i]}" 2>/dev/null || ((cleanup_errors++))
     done
 
     # Captive portal per-client rules live in GhostAP-owned chains; delete
@@ -198,6 +198,18 @@ get_channel_band() {
 is_dfs_channel() {
     local channel="$1"
     ((channel >= 52 && channel <= 144))
+}
+
+# Execute a stored iptables rule string without shell evaluation.
+# Splits on whitespace into argv and requires the command to be `iptables`,
+# so metacharacters in interpolated values are passed as literal arguments
+# rather than executed by the shell.
+_run_iptables_rule() {
+    local rule="$1"
+    local -a parts
+    read -r -a parts <<< "${rule}"
+    [[ ${#parts[@]} -gt 0 && "${parts[0]}" == "iptables" ]] || return 1
+    "${parts[@]}"
 }
 
 validate_port() {
