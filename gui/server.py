@@ -860,33 +860,98 @@ def get_clients(iface: str, ethernet: bool) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 SCAN_HEADER_RE = re.compile(r"BSSID\s+SSID\s+CH\s+SEC\s+SIGNAL")
+_SCAN_LOCK = threading.Lock()
+_SCAN_STATE_LOCK = threading.Lock()
+_SCAN_DONE = threading.Event()
+_SCAN_DONE.set()
+_ACTIVE_SCAN: subprocess.Popen | None = None
+
+
+def _signal_scan_group(proc: subprocess.Popen, sig: int) -> None:
+    try:
+        os.killpg(os.getpgid(proc.pid), sig)
+    except (ProcessLookupError, PermissionError):
+        try:
+            proc.send_signal(sig)
+        except OSError:
+            pass
+
+
+def _terminate_scan(proc: subprocess.Popen, grace: float = 5.0) -> None:
+    """Stop a scan process group, allowing GhostAP's signal traps to restore
+    the interface and kill airodump-ng before forcing a kill."""
+    _signal_scan_group(proc, signal.SIGTERM)
+    try:
+        proc.communicate(timeout=grace)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    _signal_scan_group(proc, signal.SIGKILL)
+    try:
+        proc.communicate(timeout=5)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        pass
+
+
+def cancel_active_scan(timeout: float = 5.0) -> None:
+    with _SCAN_STATE_LOCK:
+        proc = _ACTIVE_SCAN
+    if proc is None or proc.poll() is not None:
+        return
+    _signal_scan_group(proc, signal.SIGTERM)
+    if not _SCAN_DONE.wait(timeout):
+        _signal_scan_group(proc, signal.SIGKILL)
+        _SCAN_DONE.wait(2)
 
 
 def run_scan(iface: str, duration: int) -> dict:
+    global _ACTIVE_SCAN
     if not iface:
         return {"error": "No interface selected."}
     if not _which("airodump-ng"):
         return {"error": "airodump-ng not installed (install the aircrack-ng package)."}
 
-    duration = max(3, min(int(duration), 60))
-    cmd = _run_prefix() + ["bash", GHOSTAP_SH, "-i", iface, "--scan-aps", str(duration)]
+    if not _SCAN_LOCK.acquire(blocking=False):
+        return {"error": "A scan is already in progress."}
     try:
-        proc = subprocess.run(
-            cmd,
-            cwd=REPO_DIR,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=duration + 60,
-        )
-    except subprocess.TimeoutExpired:
-        return {"error": "Scan timed out."}
-    except OSError as exc:
-        return {"error": f"Failed to run scan: {exc}"}
+        if MANAGER.status().get("running"):
+            return {"error": "Stop the access point before scanning."}
 
-    text = (proc.stdout or "") + "\n" + (proc.stderr or "")
-    aps = _parse_scan_table(text)
-    return {"access_points": aps, "duration": duration}
+        duration = max(3, min(int(duration), 60))
+        cmd = _run_prefix() + ["bash", GHOSTAP_SH, "-i", iface, "--scan-aps", str(duration)]
+        with _SCAN_STATE_LOCK:
+            _SCAN_DONE.clear()
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=REPO_DIR,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    start_new_session=True,
+                )
+            except OSError as exc:
+                _SCAN_DONE.set()
+                return {"error": f"Failed to run scan: {exc}"}
+            _ACTIVE_SCAN = proc
+        try:
+            try:
+                stdout, stderr = proc.communicate(timeout=duration + 60)
+            except subprocess.TimeoutExpired:
+                _terminate_scan(proc)
+                return {"error": "Scan timed out."}
+        finally:
+            with _SCAN_STATE_LOCK:
+                if _ACTIVE_SCAN is proc:
+                    _ACTIVE_SCAN = None
+            _SCAN_DONE.set()
+
+        text = (stdout or "") + "\n" + (stderr or "")
+        aps = _parse_scan_table(text)
+        return {"access_points": aps, "duration": duration}
+    finally:
+        _SCAN_LOCK.release()
 
 
 def _parse_scan_table(text: str) -> list[dict]:
@@ -1219,6 +1284,7 @@ def main() -> int:
     def _shutdown(signum, _frame):
         print("\nShutting down GUI...")
         try:
+            cancel_active_scan()
             MANAGER.stop()
         except Exception:  # noqa: BLE001
             pass
@@ -1233,6 +1299,7 @@ def main() -> int:
         _shutdown(signal.SIGINT, None)
     finally:
         try:
+            cancel_active_scan()
             MANAGER.stop()
         except Exception:  # noqa: BLE001
             pass
