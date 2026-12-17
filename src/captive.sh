@@ -20,6 +20,11 @@ IFACE     = sys.argv[3]
 CREDS_OUT = sys.argv[4]   # absolute path to the credentials output file
 REAL_DNS  = sys.argv[5]   # upstream DNS to restore for whitelisted clients
 
+# Dedicated chains own every per-client whitelist rule, so global teardown
+# can flush and delete them without touching unrelated firewall rules.
+NAT_CHAIN = 'GHOSTAP_CAPTIVE_NAT'
+FWD_CHAIN = 'GHOSTAP_CAPTIVE_FWD'
+
 # Windows NCSI probes — must return exact bodies so Windows marks "internet available"
 # Key: path suffix (matched against any Host). Value: (status, body).
 NCSI_RESPONSES = {
@@ -49,12 +54,13 @@ def is_whitelisted(ip):
 
 def whitelist_client(ip, fields):
     """Unblock a client fully:
-    1. Bypass the HTTP portal redirect (nat PREROUTING ACCEPT at top).
+    1. Bypass the HTTP portal redirect (nat prerouting ACCEPT at top).
     2. Bypass the HTTPS TCP-reset in FORWARD.
     3. DNAT the client's DNS queries to the real upstream server so that
        dnsmasq's wildcard address=/#/... no longer poisons their lookups.
-    All rules are inserted at position 1 so they take priority over
-    every rule added during startup. Skips iptables if IP already whitelisted.
+    Rules live in GhostAP-owned chains (jumped to at position 1) so the
+    main shell cleanup can flush/delete them and no stale per-client
+    rules survive after GhostAP exits. Skips iptables if already whitelisted.
     """
     with _write_lock:
         already = ip in _whitelist
@@ -65,17 +71,17 @@ def whitelist_client(ip, fields):
 
     # Stop HTTP redirect and HTTPS TCP-reset for this client
     subprocess.call([
-        'iptables', '-t', 'nat', '-I', 'PREROUTING', '1',
+        'iptables', '-t', 'nat', '-I', NAT_CHAIN, '1',
         '-i', IFACE, '-s', ip, '-j', 'ACCEPT'
     ])
     subprocess.call([
-        'iptables', '-I', 'FORWARD', '1',
+        'iptables', '-I', FWD_CHAIN, '1',
         '-i', IFACE, '-s', ip, '-j', 'ACCEPT'
     ])
     # Redirect this client's DNS to the real upstream, bypassing dnsmasq wildcard
     for proto in ('udp', 'tcp'):
         subprocess.call([
-            'iptables', '-t', 'nat', '-I', 'PREROUTING', '1',
+            'iptables', '-t', 'nat', '-I', NAT_CHAIN, '1',
             '-i', IFACE, '-s', ip,
             '-p', proto, '--dport', '53',
             '-j', 'DNAT', '--to-destination', '{}:53'.format(REAL_DNS)
@@ -481,10 +487,20 @@ configure_captive_portal() {
         echo "address=/captive.portal/${ap_ip}"
     } >> "${DNSMASQ_CONF}"
 
-    # ── iptables: redirect unwhitelisted HTTP; block HTTPS until accepted ─────
+    # ── iptables: per-client whitelist chains + global portal hijack ─────────
+    local nat_chain="GHOSTAP_CAPTIVE_NAT"
+    local fwd_chain="GHOSTAP_CAPTIVE_FWD"
+    iptables -t nat -N "${nat_chain}" 2>/dev/null || iptables -t nat -F "${nat_chain}"
+    iptables -N "${fwd_chain}" 2>/dev/null || iptables -F "${fwd_chain}"
+
+    # Rules use -I, so later entries land higher in the chain. Queue the
+    # global hijack first, then the whitelist chain jumps last so they are
+    # evaluated before the redirect/reject rules.
     IPTABLES_RULES+=(
         "iptables -t nat -I PREROUTING -i ${DEFAULTS[INTERFACE]} -p tcp --dport 80 -j REDIRECT --to-port ${port}"
         "iptables -I FORWARD -i ${DEFAULTS[INTERFACE]} -p tcp --dport 443 -j REJECT --reject-with tcp-reset"
+        "iptables -t nat -I PREROUTING 1 -i ${DEFAULTS[INTERFACE]} -j ${nat_chain}"
+        "iptables -I FORWARD 1 -i ${DEFAULTS[INTERFACE]} -j ${fwd_chain}"
     )
 
     [[ -n "${DEFAULTS[CAPTIVE_TEMPLATE]}" ]] && \

@@ -63,6 +63,15 @@ cleanup() {
         eval "${APPLIED_RULES[i]}" 2>/dev/null || ((cleanup_errors++))
     done
 
+    # Captive portal per-client rules live in GhostAP-owned chains; delete
+    # them once the chain-jump rules have been removed above.
+    if command -v iptables >/dev/null 2>&1; then
+        iptables -t nat -F GHOSTAP_CAPTIVE_NAT 2>/dev/null || true
+        iptables -t nat -X GHOSTAP_CAPTIVE_NAT 2>/dev/null || true
+        iptables -F GHOSTAP_CAPTIVE_FWD 2>/dev/null || true
+        iptables -X GHOSTAP_CAPTIVE_FWD 2>/dev/null || true
+    fi
+    
     if command -v tc >/dev/null && [[ -n "${DEFAULTS[INTERFACE]}" ]]; then
         tc qdisc del dev "${DEFAULTS[INTERFACE]}" root 2>/dev/null || true
     fi
