@@ -134,7 +134,7 @@ check_dependencies() {
         local req_packages=""
         for m in "${missing[@]}"; do
             case "$m" in
-                iw) req_packages+=" wireless-tools" ;;
+                iw) req_packages+=" iw" ;;
                 ip) req_packages+=" iproute2" ;;
                 *) req_packages+=" $m" ;;
             esac
