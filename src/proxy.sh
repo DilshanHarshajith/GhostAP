@@ -228,9 +228,13 @@ setup_redsocks_upstream() {
 
     log "Setting up Upstream Proxy via redsocks (${proxy_type}://${proxy_host}:${proxy_port})..."
     local redsocks_conf="${REDSOCKS_CONF}"
-    local redsocks_pid_file="${TMP_DIR}/redsocks.pid"
+    local redsocks_user="nobody"
+    local redsocks_group=""
+    redsocks_group=$(id -gn "${redsocks_user}" 2>/dev/null || true)
 
-    # Restrict permissions BEFORE writing credentials into the file
+    # Restrict permissions BEFORE writing credentials into the file.
+    # redsocks reads the config as root, then drops privileges itself via
+    # the base { user/group } directives (its CLI has no -u option).
     touch "${redsocks_conf}"
     chmod 600 "${redsocks_conf}"
 
@@ -239,8 +243,13 @@ base {
     log_debug = off;
     log_info = on;
     log = "file:${REDSOCKS_LOG}";
-    daemon = on;
-    pidfile = "${redsocks_pid_file}";
+    daemon = off;
+    user = "${redsocks_user}";
+EOF
+    if [[ -n "${redsocks_group}" ]]; then
+        echo "    group = \"${redsocks_group}\";" >> "${redsocks_conf}"
+    fi
+    cat >> "${redsocks_conf}" << EOF
     redirector = iptables;
 }
 
@@ -257,33 +266,31 @@ EOF
     }
     echo "}" >> "${redsocks_conf}"
 
-    if ! redsocks -c "${redsocks_conf}" -u nobody; then
+    # Run in the foreground as a tracked background job so PID tracking
+    # does not depend on redsocks writing a pidfile after dropping to nobody.
+    redsocks -c "${redsocks_conf}" >> "${REDSOCKS_LOG}" 2>&1 &
+    local redsocks_pid=$!
+
+    sleep 1
+    local redsocks_state=""
+    if [[ -r "/proc/${redsocks_pid}/stat" ]]; then
+        read -r _ _ redsocks_state _ < "/proc/${redsocks_pid}/stat"
+    fi
+    if ! kill -0 "${redsocks_pid}" 2>/dev/null || [[ "${redsocks_state}" == "Z" ]]; then
         warn "Failed to start redsocks"
+        wait "${redsocks_pid}" 2>/dev/null || true
         return 1
     fi
 
-    sleep 1
-    if [[ -f "${redsocks_pid_file}" ]]; then
-        local redsocks_pid
-        redsocks_pid=$(< "${redsocks_pid_file}")
-        PIDS+=("${redsocks_pid}")
-    else
-        warn "redsocks PID file not found; process tracking may be inaccurate"
-        # Fallback to pgrep only if pidfile absent
-        redsocks_pid=$(pgrep -n redsocks)
-        [[ -n "${redsocks_pid}" ]] && PIDS+=("${redsocks_pid}")
-    fi
-
-    if [[ -n "${redsocks_pid}" ]]; then
-        log "Redsocks started with PID: ${redsocks_pid}"    
+    PIDS+=("${redsocks_pid}")
+    log "Redsocks started with PID: ${redsocks_pid}"
+    IPTABLES_RULES+=(
+        "iptables -t nat -I PREROUTING -i ${DEFAULTS[INTERFACE]} -p tcp --dport 80 -j REDIRECT --to-port 12345"
+        "iptables -t nat -I PREROUTING -i ${DEFAULTS[INTERFACE]} -p tcp --dport 443 -j REDIRECT --to-port 12345"
+    )
+    if [[ "${DEFAULTS[VPN_ROUTING]}" == true ]]; then
         IPTABLES_RULES+=(
-            "iptables -t nat -I PREROUTING -i ${DEFAULTS[INTERFACE]} -p tcp --dport 80 -j REDIRECT --to-port 12345"
-            "iptables -t nat -I PREROUTING -i ${DEFAULTS[INTERFACE]} -p tcp --dport 443 -j REDIRECT --to-port 12345"
+            "iptables -t mangle -A OUTPUT -p tcp -m owner --uid-owner nobody -j MARK --set-mark 0x100"
         )
-        if [[ "${DEFAULTS[VPN_ROUTING]}" == true ]]; then
-            IPTABLES_RULES+=(
-                "iptables -t mangle -A OUTPUT -p tcp -m owner --uid-owner nobody -j MARK --set-mark 0x100"
-            )
-        fi
     fi
 }
