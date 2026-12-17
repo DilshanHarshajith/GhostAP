@@ -159,10 +159,17 @@ check_dependencies() {
 
 validate_ip() {
     local ip="$1"
-    [[ ${ip} =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
-    IFS='.' read -ra octets <<< "${ip}"
+    [[ ${ip} =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    local IFS='.'
+    local -a octets
+    read -r -a octets <<< "${ip}"
+    local octet
     for octet in "${octets[@]}"; do
-        ((octet >= 0 && octet <= 255)) || return 1
+        # Reject non-canonical leading zeros: they are ambiguous (some
+        # resolvers parse them as octal) and break arithmetic for values
+        # like 08 when read without an explicit base.
+        [[ "${octet}" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1
+        (( 10#${octet} <= 255 )) || return 1
     done
     return 0
 }
