@@ -444,6 +444,33 @@ configure_captive_portal() {
     local portal_dir
     portal_dir=$(_captive_build_portal_dir)
 
+    # ── portal server ─────────────────────────────────────────────────────────
+    # Start and verify the server BEFORE committing DNS/firewall hijack. A
+    # failed portal must never leave clients redirected to a dead server.
+    _captive_write_server
+
+    local server_script="${TMP_DIR}/captive_server.py"
+    local server_log="${LOG_DIR}/captive.log"
+    local creds_file="${OUT_DIR}/captive_credentials-$(date +%Y%m%d-%H%M%S).txt"
+
+    local port="${DEFAULTS[CAPTIVE_PORT]}"
+    python3 "${server_script}" "${port}" "${portal_dir}" "${DEFAULTS[INTERFACE]}" "${creds_file}" "${DEFAULTS[DNS]}" \
+        >> "${server_log}" 2>&1 &
+    local captive_pid=$!
+
+    sleep 1
+    if ! kill -0 "${captive_pid}" 2>/dev/null; then
+        warn "Captive portal server failed to start. Check ${server_log}"
+        kill "${captive_pid}" 2>/dev/null || true
+        rm -f "${creds_file}"
+        DEFAULTS[CAPTIVE_PORTAL]=false
+        return 1
+    fi
+
+    PIDS+=("${captive_pid}")
+    log "Captive portal server started (PID: ${captive_pid}, port: ${port})"
+    log "Captive portal credentials will be saved to: ${creds_file}"
+
     # ── DNS: wildcard hijack appended to dnsmasq config ───────────────────────
     # address=/#/... must come after configure_dhcp() has written the base config.
     local ap_ip="192.168.${DEFAULTS[SUBNET]}.1"
@@ -455,33 +482,10 @@ configure_captive_portal() {
     } >> "${DNSMASQ_CONF}"
 
     # ── iptables: redirect unwhitelisted HTTP; block HTTPS until accepted ─────
-    local port="${DEFAULTS[CAPTIVE_PORT]}"
     IPTABLES_RULES+=(
         "iptables -t nat -I PREROUTING -i ${DEFAULTS[INTERFACE]} -p tcp --dport 80 -j REDIRECT --to-port ${port}"
         "iptables -I FORWARD -i ${DEFAULTS[INTERFACE]} -p tcp --dport 443 -j REJECT --reject-with tcp-reset"
     )
-
-    # ── portal server ─────────────────────────────────────────────────────────
-    _captive_write_server
-
-    local server_script="${TMP_DIR}/captive_server.py"
-    local server_log="${LOG_DIR}/captive.log"
-    local creds_file="${OUT_DIR}/captive_credentials-$(date +%Y%m%d-%H%M%S).txt"
-
-    python3 "${server_script}" "${port}" "${portal_dir}" "${DEFAULTS[INTERFACE]}" "${creds_file}" "${DEFAULTS[DNS]}" \
-        >> "${server_log}" 2>&1 &
-    local captive_pid=$!
-
-    sleep 1
-    if ! kill -0 "${captive_pid}" 2>/dev/null; then
-        warn "Captive portal server failed to start. Check ${server_log}"
-        DEFAULTS[CAPTIVE_PORTAL]=false
-        return 1
-    fi
-
-    PIDS+=("${captive_pid}")
-    log "Captive portal server started (PID: ${captive_pid}, port: ${port})"
-    log "Captive portal credentials will be saved to: ${creds_file}"
 
     [[ -n "${DEFAULTS[CAPTIVE_TEMPLATE]}" ]] && \
         log "Captive portal template: ${DEFAULTS[CAPTIVE_TEMPLATE]}"
