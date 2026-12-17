@@ -39,64 +39,59 @@ cleanup() {
         fi
     done
     
-    pkill -f "tshark.*${DEFAULTS[INTERFACE]}" 2>/dev/null || true
-    pkill -f "airodump-ng" 2>/dev/null || true
-    pkill -f "redsocks" 2>/dev/null || true
-    
     cleanup_vpn
-    
-    sync
     move_capture_file
-    rm -rf "${TMP_DIR}"
 
-    if [[ -n "${DEFAULTS[INTERFACE]}" ]]; then
+    # Re-enable only the interface we actually reconfigured. On early
+    # failures (bad args, missing deps) leave the host alone.
+    if [[ "${_GHOSTAP_INTERFACE_TOUCHED:-false}" == true && -n "${DEFAULTS[INTERFACE]}" ]]; then
         ip link set "${DEFAULTS[INTERFACE]}" down
         if [[ "${DEFAULTS[ETHERNET_MODE]}" != true ]]; then
             iw dev "${DEFAULTS[INTERFACE]}" set type managed
         fi
         ip link set "${DEFAULTS[INTERFACE]}" up
-        nmcli device set "${DEFAULTS[INTERFACE]}" managed yes 2>/dev/null || warn "Failed to disable NetworkManager for ${DEFAULTS[INTERFACE]}"
     fi
-    
+    if [[ "${_GHOSTAP_NM_DISABLED:-false}" == true && -n "${DEFAULTS[INTERFACE]}" ]]; then
+        if command -v nmcli >/dev/null 2>&1; then
+            nmcli device set "${DEFAULTS[INTERFACE]}" managed yes 2>/dev/null || warn "Failed to re-enable NetworkManager management for ${DEFAULTS[INTERFACE]}"
+        fi
+        if [[ "${_GHOSTAP_NM_WAS_ACTIVE:-false}" == true ]] && command -v systemctl >/dev/null 2>&1; then
+            for i in {1..3}; do
+                if systemctl restart NetworkManager 2>/dev/null; then
+                    break
+                elif [[ ${i} -eq 3 ]]; then
+                    warn "Failed to restart NetworkManager after 3 attempts"
+                    ((cleanup_errors++))
+                else
+                    sleep 1
+                fi
+            done
+        fi
+    fi
+
     for ((i=${#APPLIED_RULES[@]}-1; i>=0; i--)); do
         debug "Removing iptables rule: ${APPLIED_RULES[i]}"
         _run_iptables_rule "${APPLIED_RULES[i]}" 2>/dev/null || ((cleanup_errors++))
     done
 
     # Captive portal per-client rules live in GhostAP-owned chains; delete
-    # them once the chain-jump rules have been removed above.
-    if command -v iptables >/dev/null 2>&1; then
+    # them only when this run actually created the chains.
+    if [[ "${_GHOSTAP_CAPTIVE_CHAINS:-false}" == true ]] && command -v iptables >/dev/null 2>&1; then
         iptables -t nat -F GHOSTAP_CAPTIVE_NAT 2>/dev/null || true
         iptables -t nat -X GHOSTAP_CAPTIVE_NAT 2>/dev/null || true
         iptables -F GHOSTAP_CAPTIVE_FWD 2>/dev/null || true
         iptables -X GHOSTAP_CAPTIVE_FWD 2>/dev/null || true
     fi
-    
-    if command -v tc >/dev/null && [[ -n "${DEFAULTS[INTERFACE]}" ]]; then
+
+    if [[ "${_GHOSTAP_TC_ADDED:-false}" == true ]] && command -v tc >/dev/null 2>&1 && [[ -n "${DEFAULTS[INTERFACE]}" ]]; then
         tc qdisc del dev "${DEFAULTS[INTERFACE]}" root 2>/dev/null || true
     fi
-    
-    if [[ ${EUID} -eq 0 ]]; then
-        sysctl -qw net.ipv4.ip_forward="${ORIGINAL_IP_FORWARD:-0}"
-        sysctl -qw net.ipv4.conf.all.forwarding=0
-        sysctl -qw net.ipv4.conf.all.send_redirects=1
-        if [[ -n "${DEFAULTS[INTERFACE]}" ]]; then
-            sysctl -qw net.ipv4.conf."${DEFAULTS[INTERFACE]}".accept_redirects=1
-        fi
+
+    if [[ ${EUID} -eq 0 && -n "${ORIGINAL_IP_FORWARD:-}" ]]; then
+        sysctl -qw net.ipv4.ip_forward="${ORIGINAL_IP_FORWARD}"
     fi
 
-    if command -v systemctl >/dev/null 2>&1; then
-        for i in {1..3}; do
-            if systemctl restart NetworkManager 2>/dev/null; then
-                break
-            elif [[ ${i} -eq 3 ]]; then
-                warn "Failed to restart NetworkManager after 3 attempts"
-                ((cleanup_errors++))
-            else
-                sleep 1
-            fi
-        done
-    fi
+    rm -rf "${TMP_DIR}"
     
     if [[ ${cleanup_errors} -gt 0 ]]; then
         warn "Cleanup completed with ${cleanup_errors} errors"

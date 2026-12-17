@@ -3,8 +3,16 @@
 start_services() {
     log "Starting services..."
     
+    _GHOSTAP_INTERFACE_TOUCHED=true
     if command -v nmcli >/dev/null; then
-        nmcli device set "${DEFAULTS[INTERFACE]}" managed no 2>/dev/null || warn "Failed to disable NetworkManager for ${DEFAULTS[INTERFACE]}"
+        if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager 2>/dev/null; then
+            _GHOSTAP_NM_WAS_ACTIVE=true
+        fi
+        if nmcli device set "${DEFAULTS[INTERFACE]}" managed no 2>/dev/null; then
+            _GHOSTAP_NM_DISABLED=true
+        else
+            warn "Failed to disable NetworkManager for ${DEFAULTS[INTERFACE]}"
+        fi
     fi
     
     local retry_count=0

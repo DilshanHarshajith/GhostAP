@@ -158,6 +158,14 @@ declare -g TSHARK_PID=""
 declare -g -a PIDS=()
 declare -g -a IPTABLES_RULES=()
 declare -g -a APPLIED_RULES=()
+
+# Track only resources GhostAP actually changed so cleanup does not touch
+# unrelated system state on early failures or remove another run's rules.
+declare -g _GHOSTAP_INTERFACE_TOUCHED=false
+declare -g _GHOSTAP_NM_DISABLED=false
+declare -g _GHOSTAP_NM_WAS_ACTIVE=false
+declare -g _GHOSTAP_CAPTIVE_CHAINS=false
+declare -g _GHOSTAP_TC_ADDED=false
 declare -g ORIGINAL_IP_FORWARD=""
 
 # Known DNS-over-HTTPS (DoH) provider IPs

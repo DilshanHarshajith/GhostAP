@@ -510,6 +510,7 @@ configure_captive_portal() {
     local fwd_chain="GHOSTAP_CAPTIVE_FWD"
     iptables -t nat -N "${nat_chain}" 2>/dev/null || iptables -t nat -F "${nat_chain}"
     iptables -N "${fwd_chain}" 2>/dev/null || iptables -F "${fwd_chain}"
+    _GHOSTAP_CAPTIVE_CHAINS=true
 
     # Rules use -I, so later entries land higher in the chain. Queue the
     # global hijack first, then the whitelist chain jumps last so they are

@@ -119,7 +119,9 @@ enable_internet_sharing() {
             fi
 
             if command -v tc >/dev/null; then
-                tc qdisc add dev "${DEFAULTS[INTERFACE]}" root handle 1: htb default 30 2>/dev/null || true
+                if tc qdisc add dev "${DEFAULTS[INTERFACE]}" root handle 1: htb default 30 2>/dev/null; then
+                    _GHOSTAP_TC_ADDED=true
+                fi
                 tc class add dev "${DEFAULTS[INTERFACE]}" parent 1: classid 1:1 htb rate 100mbit 2>/dev/null || true
                 tc class add dev "${DEFAULTS[INTERFACE]}" parent 1:1 classid 1:10 htb rate 50mbit ceil 100mbit 2>/dev/null || true
                 tc class add dev "${DEFAULTS[INTERFACE]}" parent 1:1 classid 1:20 htb rate 30mbit ceil 80mbit 2>/dev/null || true
