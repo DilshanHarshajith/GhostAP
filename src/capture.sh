@@ -55,8 +55,15 @@ enable_packet_capture(){
             return 1
         fi
 
-        # Write to /tmp first (proven to work), then move to Output during cleanup
-        TMP_CAPTURE="/tmp/$(basename "${DEFAULTS[CAPTURE_FILE]}")"
+        # Keep the in-progress capture in a private, unpredictable temp
+        # directory so no other local user can pre-create/symlink the path.
+        local capture_tmp_dir
+        if ! capture_tmp_dir=$(mktemp -d "/tmp/ghostap-capture.XXXXXX"); then
+            warn "Failed to create a private temporary directory for packet capture"
+            DEFAULTS[PACKET_CAPTURE]=false
+            return 1
+        fi
+        TMP_CAPTURE="${capture_tmp_dir}/capture.pcap"
         CAPTURE_FILE="${DEFAULTS[CAPTURE_FILE]}"
 
         local capture_log="${TSHARK_LOG}"
@@ -83,6 +90,7 @@ enable_packet_capture(){
                 fi
                 wait "${TSHARK_PID}" 2>/dev/null || true
                 rm -f "${TMP_CAPTURE}"
+                rmdir "${capture_tmp_dir}" 2>/dev/null || true
                 TMP_CAPTURE=""
                 CAPTURE_FILE=""
                 TSHARK_PID=""
@@ -105,6 +113,7 @@ enable_packet_capture(){
                 kill "${TSHARK_PID}" 2>/dev/null
             fi
             rm -f "${TMP_CAPTURE}"
+            rmdir "${capture_tmp_dir}" 2>/dev/null || true
             TMP_CAPTURE=""
             CAPTURE_FILE=""
             TSHARK_PID=""
@@ -123,6 +132,8 @@ move_capture_file() {
         if [[ -n "${TMP_CAPTURE}" ]] && [[ -f "${TMP_CAPTURE}" ]]; then
             log "Tshark process ${TSHARK_PID} ended, moving capture to ${CAPTURE_FILE}"
             if mv "${TMP_CAPTURE}" "${CAPTURE_FILE}" 2>/dev/null; then
+                rmdir "$(dirname "${TMP_CAPTURE}")" 2>/dev/null || true
+                TMP_CAPTURE=""
                 # Make the file readable by all users (not just root)
                 chmod 644 "${CAPTURE_FILE}" 2>/dev/null || true
                 log "Capture file moved to: ${CAPTURE_FILE}"
