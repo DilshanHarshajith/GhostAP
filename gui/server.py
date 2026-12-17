@@ -34,6 +34,7 @@ import secrets
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -665,8 +666,41 @@ def write_setup(name: str, cfg: dict) -> str:
         else:
             value = _encode_conf_value(str(value))
         lines.append(f'{key}="{value}"')
-    with open(path, "w") as fh:
-        fh.write("\n".join(lines) + "\n")
+    content = "\n".join(lines) + "\n"
+
+    # Setups contain AP/proxy/VPN credentials. Write a private temp file
+    # (mkstemp uses 0600) and atomically replace the destination so readers
+    # never observe a partial file and existing permissions are not widened.
+    fd = -1
+    tmp_path = ""
+    try:
+        fd, tmp_path = tempfile.mkstemp(prefix=".setup-", dir=SETUP_DIR, text=True)
+        with os.fdopen(fd, "w") as fh:
+            fd = -1
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+        tmp_path = ""
+        try:
+            dir_fd = os.open(SETUP_DIR, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
+    finally:
+        if fd != -1:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
     return os.path.basename(path)[:-5]
 
 
