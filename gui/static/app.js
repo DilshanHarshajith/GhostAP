@@ -28,8 +28,13 @@ function toast(msg, ms = 3500) {
   }
 }
 
+function authToken() {
+  const meta = document.querySelector('meta[name="ghostap-token"]');
+  return meta ? meta.content : "";
+}
+
 async function api(method, url, body) {
-  const opts = { method, headers: {} };
+  const opts = { method, headers: { "X-GhostAP-Token": authToken() } };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
@@ -342,7 +347,7 @@ function appendLog(line) {
 
 function connectLogs() {
   if (logSource) logSource.close();
-  logSource = new EventSource("/api/logs");
+  logSource = new EventSource(`/api/logs?token=${encodeURIComponent(authToken())}`);
   logSource.onopen = () => { $("log-state").textContent = "connected"; };
   logSource.onerror = () => { $("log-state").textContent = "reconnecting…"; };
   logSource.onmessage = (ev) => appendLog(ev.data);

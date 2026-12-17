@@ -24,11 +24,13 @@ The server binds to 127.0.0.1 by default so it is not reachable off-host.
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import os
 import pwd
 import queue
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -36,7 +38,7 @@ import threading
 import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -912,6 +914,7 @@ def _capture(cmd: list[str]) -> str:
 
 BUS = LogBus()
 MANAGER = APManager(BUS)
+AUTH_TOKEN = secrets.token_urlsafe(32)
 
 MIME = {
     ".html": "text/html; charset=utf-8",
@@ -960,6 +963,22 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError):
             return {}
 
+    def _check_api_auth(self, path: str, query: str) -> bool:
+        token = self.headers.get("X-GhostAP-Token") or ""
+        if not token and path == "/api/logs":
+            token = parse_qs(query).get("token", [""])[0]
+        if not hmac.compare_digest(token, AUTH_TOKEN):
+            self._send_json({"error": "Unauthorized"}, 403)
+            return False
+        origin = self.headers.get("Origin")
+        if origin:
+            host = self.headers.get("Host", "")
+            parsed_origin = urlparse(origin)
+            if parsed_origin.netloc != host or parsed_origin.scheme not in ("http", "https"):
+                self._send_json({"error": "Forbidden origin"}, 403)
+                return False
+        return True
+
     def _serve_static(self, path: str) -> None:
         if path in ("/", "/index.html"):
             rel = "index.html"
@@ -972,6 +991,8 @@ class Handler(BaseHTTPRequestHandler):
         ext = os.path.splitext(target)[1].lower()
         with open(target, "rb") as fh:
             body = fh.read()
+        if rel == "index.html":
+            body = body.replace(b"__GHOSTAP_TOKEN__", AUTH_TOKEN.encode("utf-8"))
         self.send_response(200)
         self.send_header("Content-Type", MIME.get(ext, "application/octet-stream"))
         self.send_header("Content-Length", str(len(body)))
@@ -981,8 +1002,11 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- GET ---------------------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path.startswith("/api/"):
+            if not self._check_api_auth(path, parsed.query):
+                return
             self._handle_get_api(path)
         elif path == "/favicon.ico":
             self.send_response(204)
@@ -1047,9 +1071,12 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- POST --------------------------------------------------------------
     def do_POST(self) -> None:  # noqa: N802
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
         if not path.startswith("/api/"):
             self._send_text("Not found", 404)
+            return
+        if not self._check_api_auth(path, parsed.query):
             return
         self._handle_post_api(path)
 
@@ -1088,7 +1115,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "Unknown endpoint."}, 404)
 
     def do_DELETE(self) -> None:  # noqa: N802
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path.startswith("/api/"):
+            if not self._check_api_auth(path, parsed.query):
+                return
         if path.startswith("/api/setups/"):
             name = unquote(path[len("/api/setups/"):])
             ok = delete_setup(name)
