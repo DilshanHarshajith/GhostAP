@@ -63,7 +63,9 @@ show_status() {
     echo "DNS Server: ${DEFAULTS[DNS]}"
     echo "Internet Sharing(From): ${DEFAULTS[SOURCE_INTERFACE]:-Disabled}"
     if [[ "${DEFAULTS[VPN_ROUTING]}" == true ]]; then
-        echo "VPN Routing: Enabled (${DEFAULTS[VPN_INTERFACE]:-Pending}) - Config: ${DEFAULTS[VPN_CONFIG]:-None}"
+        local vpn_creds_status="None"
+        [[ -n "${DEFAULTS[VPN_CREDS]}" ]] && vpn_creds_status="Provided"
+        echo "VPN Routing: Enabled (${DEFAULTS[VPN_INTERFACE]:-Pending}) - Config: ${DEFAULTS[VPN_CONFIG]:-None} - Credentials: ${vpn_creds_status}"
     else
         echo "VPN Routing: Disabled"
     fi
@@ -71,7 +73,6 @@ show_status() {
     echo "Packet Capture: ${DEFAULTS[PACKET_CAPTURE]}"
     echo "Proxy Enabled: ${DEFAULTS[PROXY_ENABLED]}"
     [[ "${DEFAULTS[PROXY_ENABLED]}" == true ]] && echo "Proxy: ${DEFAULTS[PROXY_TYPE]:-http}://${DEFAULTS[PROXY_HOST]:-127.0.0.1}:${DEFAULTS[PROXY_PORT]} (Mode: ${DEFAULTS[PROXY_MODE]})"
-    [[ "${DEFAULTS[VPN_ROUTING]}" == true ]] && echo "VPN Config: ${DEFAULTS[VPN_CONFIG]:-None} | VPN Interface: ${DEFAULTS[VPN_INTERFACE]:-Pending} | VPN Credentials: ${DEFAULTS[VPN_CREDS]:-None}"
     echo "Running PIDs: ${PIDS[*]}"
     echo "Config Dir: ${CONFIG_DIR}"
     echo "Setup Dir: ${SETUP_DIR}"
