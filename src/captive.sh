@@ -109,6 +109,14 @@ def save_credentials(ip, fields):
         with open(CREDS_OUT, 'a') as f:
             f.writelines(lines)
 
+def _resolve_under_root(root, rel_path):
+    """Resolve rel_path beneath root, rejecting traversal and symlink escapes."""
+    root_real = os.path.realpath(root)
+    candidate = os.path.realpath(os.path.join(root_real, rel_path))
+    if candidate == root_real or candidate.startswith(root_real + os.sep):
+        return candidate
+    return None
+
 class PortalHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass  # Suppress access log; GhostAP handles its own logging
@@ -199,11 +207,15 @@ class PortalHandler(BaseHTTPRequestHandler):
 
     # ── helpers ───────────────────────────────────────────────────────────────
     def _serve_file(self, filename):
-        filepath = os.path.join(ROOT, filename)
+        filepath = _resolve_under_root(ROOT, filename)
+        if filepath is None or not os.path.isfile(filepath):
+            self.send_response(403 if filepath is None else 404)
+            self.end_headers()
+            return
         try:
             with open(filepath, 'rb') as f:
                 data = f.read()
-            mime, _ = mimetypes.guess_type(filename)
+            mime, _ = mimetypes.guess_type(filepath)
             self.send_response(200)
             self.send_header('Content-Type', mime or 'text/html; charset=utf-8')
             self.send_header('Content-Length', str(len(data)))
@@ -214,13 +226,13 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.end_headers()
 
     def _serve_static(self, rel_path):
-        safe = os.path.normpath(os.path.join(ROOT, rel_path))
-        if not safe.startswith(ROOT):
+        safe = _resolve_under_root(ROOT, rel_path)
+        if safe is None:
             self.send_response(403)
             self.end_headers()
             return
         if os.path.isfile(safe):
-            self._serve_file(rel_path)
+            self._serve_file(safe)
         else:
             self.send_response(404)
             self.end_headers()
