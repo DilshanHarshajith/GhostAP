@@ -367,8 +367,22 @@ def _norm_config(data: dict) -> dict:
     return cfg
 
 
+OPTIONAL_POSITIONAL_FIELDS = (
+    ("clone_ssid", "Clone SSID"),
+    ("capture_file", "Capture file"),
+    ("spoof_domains", "Spoof domains"),
+    ("vpn_config", "VPN config"),
+)
+
+
 def validate_config(cfg: dict) -> list[str]:
     errors: list[str] = []
+
+    # Optional positional CLI arguments must not start with '-', otherwise
+    # GhostAP.sh parses them as a new flag (option smuggling).
+    for field, label in OPTIONAL_POSITIONAL_FIELDS:
+        if str(cfg.get(field, "")).startswith("-"):
+            errors.append(f"{label} must not start with '-'.")
 
     if not cfg["interface"]:
         errors.append("An interface must be selected.")
