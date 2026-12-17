@@ -81,13 +81,14 @@ parse_arguments() {
             --config)
                 [[ -z "${2:-}" ]] && error "Missing argument for --config"
                 CONFIG_FILE="$2"
-                # Bare name (no dot, no slash) => saved setup; absolute path => as-is;
-                # other relative paths => resolve from current working directory.
                 if [[ "${CONFIG_FILE}" != *.* && "${CONFIG_FILE}" != */* ]]; then
+                    # Bare name (e.g. "myconfig") -> load from setups dir
                     CONFIG_FILE="${SETUP_DIR}/${CONFIG_FILE}.conf"
                 elif [[ "${CONFIG_FILE}" != /* ]]; then
+                    # Relative path -> resolve from working directory
                     CONFIG_FILE="${WORKING_DIR}/${CONFIG_FILE}"
                 fi
+                # Absolute paths are used as-is
                 [[ -f "${CONFIG_FILE}" ]] || error "Configuration file not found: ${CONFIG_FILE}"
                 shift 2
                 ;;
