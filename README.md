@@ -13,7 +13,7 @@ A comprehensive Bash script for creating wireless access points with advanced fe
 - **Packet Capture**: Real-time traffic monitoring and PCAP export with tshark
 - **DNS Spoofing**: Redirect specific domains to custom IP addresses
 - **DoH Blocking**: Block DNS-over-HTTPS to enforce DNS spoofing
-- **Captive Portal**: Intercept clients with a customizable portal page; credentials are captured and clients are whitelisted on acceptance
+- **Captive Portal**: Intercept clients with a customizable portal page; credentials are captured to the working directory and clients are whitelisted on acceptance
 - **Proxy Integration**: Tool-agnostic support for local transparent proxies, redsocks (upstream), and remote DNAT
 - **VPN Routing**: Securely route all AP traffic through OpenVPN, WireGuard, or a pre-configured VPN interface
 - **VPN Kill Switch**: Prevent traffic leaks with a built-in firewall kill switch
@@ -34,7 +34,7 @@ A comprehensive Bash script for creating wireless access points with advanced fe
 
 ```bash
 sudo apt update
-sudo apt install hostapd dnsmasq wireless-tools net-tools iptables iproute2
+sudo apt install hostapd dnsmasq iw iptables iproute2
 ```
 
 ### Optional Dependencies
@@ -265,7 +265,6 @@ sudo ./GhostAP.sh -i wlan0 -s "VPNAccess" --vpn-interface tun0
 | `--eth-ap, --ethernet-ap`       | Enable Ethernet AP mode (skip hostapd)    |
 | `--vpn [CONFIG]`                | Enable VPN routing (optional .ovpn/.conf) |
 | `--vpn-interface IFACE`         | Use an existing VPN interface             |
-| `--vpn-creds USER:PASS`         | OpenVPN credentials (non-interactive)     |
 
 ### Network Options
 
@@ -311,6 +310,14 @@ sudo ./GhostAP.sh -i wlan0 -s "VPNAccess" --vpn-interface tun0
 | `--captive`               | Enable captive portal (intercepts clients until they submit) |
 | `--captive-port PORT`     | Port for the captive portal server (default: `8880`)         |
 | `--captive-template FILE` | Path to a custom HTML file to use as the portal page         |
+
+### VPN Options
+
+| Option                  | Description                               |
+| ----------------------- | ----------------------------------------- |
+| `--vpn [CONFIG]`        | Enable VPN routing (optional .ovpn/.conf) |
+| `--vpn-interface IFACE` | Use an existing VPN interface             |
+| `--vpn-creds USER:PASS` | OpenVPN credentials (non-interactive)     |
 
 ## Configuration Management
 
@@ -408,17 +415,19 @@ sudo ./GhostAP.sh --spoof "example.com" --block-doh
 > [!IMPORTANT]
 > Use `--block-doh` to block DNS-over-HTTPS traffic and force clients to use your DNS server. This prevents clients from bypassing DNS spoofing by using encrypted DNS services like Google DoH or Cloudflare DoH.
 
-Captured packets are saved to the current directory (or specified path) with timestamps:
+### Packet Capture
+
+Captured packets are saved to the current working directory by default (or to the path you pass with `--capture`) with timestamps:
 
 ```bash
-ls -la *.pcap
+ls -la capture-*.pcap
 ```
 
 ### Proxy Routing
 
 GhostAP supports three advanced proxying modes in a tool-agnostic manner:
 
-#### 1. Local Transparent Proxy (`--local-proxy` or `--proxy-mode TRANSPARENT_LOCAL`)
+#### 1. Local Transparent Proxy (`--local-proxy`)
 
 Redirects client traffic to a local port (default 8080) for interception:
 
@@ -431,7 +440,7 @@ sudo ./GhostAP.sh --local-proxy -s "InterceptAP"
 # Now start your interceptor tool on port 8080
 ```
 
-#### 2. Upstream Proxy (`--proxy` or `--proxy-mode TRANSPARENT_UPSTREAM`)
+#### 2. Upstream Proxy (`--proxy`)
 
 Forwards intercepted traffic to an external HTTP or SOCKS proxy using `redsocks`:
 
@@ -444,7 +453,7 @@ Forwards intercepted traffic to an external HTTP or SOCKS proxy using `redsocks`
 sudo ./GhostAP.sh --proxy --proxy-host 10.0.0.5 --proxy-port 3128 --proxy-type http
 ```
 
-#### 3. Remote Forwarding (`--remote-proxy` or `--proxy-mode REMOTE_DNAT`)
+#### 3. Remote Forwarding (`--remote-proxy`)
 
 Simple DNAT forwarding to a remote IP/Port:
 
@@ -498,7 +507,7 @@ GhostAP can intercept connecting clients with a captive portal — the same mech
 2. An `iptables` rule redirects all client HTTP traffic to the built-in Python portal server.
 3. HTTPS is blocked with a TCP-reset until the client is whitelisted.
 4. When a client submits the form (`POST /accept`), the server:
-   - Logs any submitted fields (credentials, etc.) to a timestamped file in `Output/`.
+   - Logs any submitted fields (credentials, etc.) to a timestamped file in the working directory.
    - Inserts per-client `iptables` rules to allow full internet access.
    - Restores the client's DNS to the real upstream server.
 5. OS captive-portal detection probes (iOS, Android, Windows, Firefox) are handled so the "Sign in to network" dialog appears automatically.
@@ -519,7 +528,7 @@ sudo ./GhostAP.sh --captive --captive-port 9090 --internet -si eth0
 ```
 
 > [!NOTE]
-> Captive portal requires `python3`. Captured credentials are saved to `Output/captive_credentials-<timestamp>.txt`.
+> Captive portal requires `python3`. Captured credentials are saved to `captive_credentials-<timestamp>.txt` in the working directory.
 
 <!-- -->
 
@@ -542,13 +551,15 @@ GhostAP/
     ├── utils.sh         # Logging, validation, cleanup functions
     ├── config.sh        # Configuration management and argument parsing
     ├── ui.sh            # User interface and status display
-    ├── interface.sh     # Wireless interface management
+    ├── network.sh       # Network interface discovery and forwarding helpers
+    ├── interface.sh     # Wireless/ethernet AP interface management
     ├── scan.sh          # AP scanning with airodump-ng (clone discovery, --scan-aps)
     ├── monitor.sh       # Live client dashboard — joined hostapd/iw + leases + ARP (no monitor mode)
     ├── hostapd.sh       # Access point configuration
     ├── dnsmasq.sh       # DHCP/DNS server and spoofing
     ├── internet.sh      # NAT and internet sharing
-    ├── proxy.sh         # Proxy routing (Interception/Redsocks)
+    ├── proxy.sh         # Proxy routing (interception/redsocks/DNAT)
+    ├── vpn.sh           # VPN routing and kill switch
     ├── capture.sh       # Packet capture with tshark
     ├── captive.sh       # Captive portal server and iptables whitelisting
     └── services.sh      # Service lifecycle management
@@ -559,17 +570,17 @@ GhostAP/
 ### Real-time Log Monitoring
 
 ```bash
-tail -f Logs/GhostAP.log
+tail -f ~/GhostAP/Logs/GhostAP.log
 ```
 
 ### Service-specific Logs
 
-- `Logs/hostapd.log` - Access point service logs
-- `Logs/dnsmasq.log` - DHCP/DNS service logs
-- `Logs/tshark.log` - Packet capture logs
-- `Logs/airodump.log` - AP scan logs (`--scan-aps`, clone discovery)
-- `Logs/redsocks.log` - Proxy service logs (when applicable)
-- `Logs/captive.log` - Captive portal server logs (when applicable)
+- `~/GhostAP/Logs/hostapd.log` - Access point service logs
+- `~/GhostAP/Logs/dnsmasq.log` - DHCP/DNS service logs
+- `~/GhostAP/Logs/tshark.log` - Packet capture logs
+- `~/GhostAP/Logs/airodump.log` - AP scan logs (`--scan-aps`, clone discovery)
+- `~/GhostAP/Logs/redsocks.log` - Proxy service logs (when applicable)
+- `~/GhostAP/Logs/captive.log` - Captive portal server logs (when applicable)
 
 ## Security Considerations
 
