@@ -224,6 +224,25 @@ setup_remote_dnat() {
     )
 }
 
+# Escape a value for a double-quoted redsocks config string so credentials
+# containing quotes, backslashes, semicolons, or control characters cannot
+# break the config or inject extra directives.
+_redsocks_escape_string() {
+    local value="$1" out="" ch i
+    for ((i=0; i<${#value}; i++)); do
+        ch="${value:i:1}"
+        case "${ch}" in
+            '\') out+='\\' ;;
+            '"') out+='\"' ;;
+            $'\n') out+='\n' ;;
+            $'\r') out+='\r' ;;
+            $'\t') out+='\t' ;;
+            *) out+="${ch}" ;;
+        esac
+    done
+    printf '%s' "${out}"
+}
+
 setup_redsocks_upstream() {
     local proxy_host="${DEFAULTS[PROXY_HOST]}"
     local proxy_port="${DEFAULTS[PROXY_PORT]}"
@@ -277,10 +296,13 @@ redsocks {
     port = ${proxy_port};
     type = ${redsocks_type};
 EOF
-    [[ -n "${proxy_user}" ]] && {
-        echo "    login = ${proxy_user};" >> "${redsocks_conf}"
-        echo "    password = ${proxy_pass};" >> "${redsocks_conf}"
-    }
+    if [[ -n "${proxy_user}" ]]; then
+        local redsocks_login redsocks_password
+        redsocks_login=$(_redsocks_escape_string "${proxy_user}")
+        redsocks_password=$(_redsocks_escape_string "${proxy_pass}")
+        printf '    login = "%s";\n' "${redsocks_login}" >> "${redsocks_conf}"
+        printf '    password = "%s";\n' "${redsocks_password}" >> "${redsocks_conf}"
+    fi
     echo "}" >> "${redsocks_conf}"
 
     # Run in the foreground as a tracked background job so PID tracking
