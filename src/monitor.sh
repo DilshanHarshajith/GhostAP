@@ -231,12 +231,15 @@ _mon_fetch_neigh() {
     done <<< "${parsed}"
 }
 
-# Is an ip neigh state "online"? REACHABLE/DELAY/PROBE/STALE/PERMANENT
-# all mean the kernel believes the neighbor is alive.
+# Is an ip neigh state "online"? REACHABLE (recently confirmed),
+# DELAY/PROBE (kernel is actively verifying), and PERMANENT (static
+# entry) mean the neighbor is believed alive. STALE alone is not proof
+# of liveness — it only means the cached entry has not been confirmed
+# recently — so it must not keep a departed client armed forever.
 _mon_neigh_state_online() {
     local state="$1"
     case "${state}" in
-        REACHABLE|DELAY|PROBE|STALE|PERMANENT) return 0 ;;
+        REACHABLE|DELAY|PROBE|PERMANENT) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -269,8 +272,8 @@ _mon_merge_record() {
 
 # Is a MAC "armed" (actively connected) this tick? True when it is on the
 # radio. When no radio source exists at all (ethernet AP mode, or
-# hostapd/iw both unavailable), an online ARP entry — or any lease/ARP
-# presence — counts as armed so the dashboard still works there.
+# hostapd/iw both unavailable), an online ARP entry counts as armed;
+# a stale DHCP lease or an unconfirmed STALE/FAILED neighbor does not.
 #
 # The radio is the source of truth whenever one is available: once a WiFi
 # client deauthenticates it leaves `iw station dump`/hostapd, so a device
@@ -289,7 +292,6 @@ _mon_armed() {
                 return 0
             fi
         done
-        return 0
     fi
     return 1
 }
@@ -349,8 +351,14 @@ monitor_tick() {
     for ip in "${!MON_NEIGH_MAC[@]}"; do seen["${MON_NEIGH_MAC[${ip}]}"]=1; done
 
     # Promote pending MACs (sighted last tick) into the client table.
+    # Only armed clients (on the radio, or with a live ARP entry when no
+    # radio exists) are eligible — leases alone must not create ghosts.
     for mac in "${!seen[@]}"; do
         if [[ -n "${MONITOR_CLIENTS[${mac}]:-}" ]]; then
+            continue
+        fi
+        if ! _mon_armed "${mac}"; then
+            unset MON_PENDING["${mac}"]
             continue
         fi
         if [[ -n "${MON_PENDING[${mac}]:-}" ]]; then
@@ -552,6 +560,7 @@ monitor_snapshot() {
     local -a raw_rows=()
     local sig key rec
     for mac in "${!seen[@]}"; do
+        _mon_armed "${mac}" || continue
         rec="$(_mon_merge_record "${mac}")"
         IFS='|' read -r _ _ sig _ <<< "${rec}|x"
         if [[ "${sig}" =~ ^-?[0-9]+$ ]]; then
@@ -562,12 +571,14 @@ monitor_snapshot() {
         raw_rows+=("${key}|${mac}|${rec}")
     done
 
-    local -a sorted
-    mapfile -t sorted < <(
-        printf '%s\n' "${raw_rows[@]}" \
-            | LC_ALL=C sort -t'|' -k1,1nr \
-            | cut -d'|' -f2-
-    )
+    local -a sorted=()
+    if (( ${#raw_rows[@]} > 0 )); then
+        mapfile -t sorted < <(
+            printf '%s\n' "${raw_rows[@]}" \
+                | LC_ALL=C sort -t'|' -k1,1nr \
+                | cut -d'|' -f2-
+        )
+    fi
 
     echo "Connected clients (snapshot) — ${iface}" >&2
     echo "--------------------------------------------------------------------------------" >&2
