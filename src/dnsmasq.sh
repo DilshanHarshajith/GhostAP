@@ -92,6 +92,14 @@ EOF
     log "DHCP configured: Range=192.168.${DEFAULTS[SUBNET]}.10-250, DNS=${dns}"
 }
 
+# A spoof domain must be a plain DNS name: no slashes, separators, or
+# whitespace that could inject extra dnsmasq configuration lines.
+_valid_spoof_domain() {
+    local domain="$1"
+    [[ ${#domain} -le 253 ]] || return 1
+    [[ "${domain}" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$ ]]
+}
+
 configure_dns_spoof() {
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[DNS_SPOOFING]}" ]]; then
@@ -120,43 +128,66 @@ configure_dns_spoof() {
     log "Configuring DNS spoofing..."
     
     local default_target="${DEFAULTS[SPOOF_TARGET_IP]}"
+    if [[ -n "${default_target}" ]] && ! validate_ip "${default_target}"; then
+        warn "Invalid spoof target IP address: ${default_target}. Using AP IP instead."
+        default_target=""
+        DEFAULTS[SPOOF_TARGET_IP]=""
+    fi
     # If default target is still empty, use AP IP
     if [[ -z "${default_target}" ]]; then
         default_target="192.168.${DEFAULTS[SUBNET]}.1"
     fi
 
+    if [[ "${DEFAULTS[SPOOF_DOMAINS]}" == *$'\n'* || "${DEFAULTS[SPOOF_DOMAINS]}" == *$'\r'* ]]; then
+        warn "Invalid spoof domains list: newlines are not allowed. Skipping DNS spoofing."
+        return 1
+    fi
+
     if [[ -n "${ARG[SPOOF_DOMAINS]}" || -n "${DEFAULTS[SPOOF_DOMAINS]}" ]]; then
+        local -a entries=()
         IFS='|' read -ra entries <<< "${DEFAULTS[SPOOF_DOMAINS]}"
         for spoof_entry in "${entries[@]}"; do
             # Check if entry has explicit IP (contains =)
             if [[ "${spoof_entry}" == *"="* ]]; then
-                if [[ "${spoof_entry}" =~ ^[^=]+=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                    echo "address=/${spoof_entry/=//}" >> "${DNSMASQ_CONF}"
+                local domain="${spoof_entry%%=*}"
+                local target="${spoof_entry#*=}"
+                if _valid_spoof_domain "${domain}" && validate_ip "${target}"; then
+                    printf 'address=/%s/%s\n' "${domain}" "${target}" >> "${DNSMASQ_CONF}"
                     log "Added DNS spoof: ${spoof_entry}"
                 else
                     warn "Invalid format for DNS spoofing entry: ${spoof_entry}. Use Format: domain.com=192.168.1.1"
                 fi
             else
                 # No IP specified, use default target
-                 echo "address=/${spoof_entry}/${default_target}" >> "${DNSMASQ_CONF}"
-                 log "Added DNS spoof: ${spoof_entry} -> ${default_target}"
+                if _valid_spoof_domain "${spoof_entry}"; then
+                    printf 'address=/%s/%s\n' "${spoof_entry}" "${default_target}" >> "${DNSMASQ_CONF}"
+                    log "Added DNS spoof: ${spoof_entry} -> ${default_target}"
+                else
+                    warn "Invalid DNS spoofing domain: ${spoof_entry}. Skipping entry."
+                fi
             fi
         done
     else
         local collected_domains=""
         while read -r -p "Enter domains to spoof (format: domain.com or domain.com=1.2.3.4), empty line to finish: " spoof_entry && [[ -n "${spoof_entry}" ]]; do
             if [[ "${spoof_entry}" == *"="* ]]; then
-                if [[ "${spoof_entry}" =~ ^[^=]+=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                    echo "address=/${spoof_entry/=//}" >> "${DNSMASQ_CONF}"
+                local domain="${spoof_entry%%=*}"
+                local target="${spoof_entry#*=}"
+                if _valid_spoof_domain "${domain}" && validate_ip "${target}"; then
+                    printf 'address=/%s/%s\n' "${domain}" "${target}" >> "${DNSMASQ_CONF}"
                     log "Added DNS spoof: ${spoof_entry}"
                     collected_domains+="${spoof_entry}|"
                 else
                     echo "Invalid format. Use: domain.com=192.168.1.1"
                 fi
             else
-                echo "address=/${spoof_entry}/${default_target}" >> "${DNSMASQ_CONF}"
-                log "Added DNS spoof: ${spoof_entry} -> ${default_target}"
-                collected_domains+="${spoof_entry}|"
+                if _valid_spoof_domain "${spoof_entry}"; then
+                    printf 'address=/%s/%s\n' "${spoof_entry}" "${default_target}" >> "${DNSMASQ_CONF}"
+                    log "Added DNS spoof: ${spoof_entry} -> ${default_target}"
+                    collected_domains+="${spoof_entry}|"
+                else
+                    echo "Invalid domain: ${spoof_entry}"
+                fi
             fi
         done
         # Save back so config serialization picks them up
