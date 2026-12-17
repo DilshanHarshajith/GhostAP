@@ -49,11 +49,6 @@ declare -g SCAN_AIRODUMP_PID=""
 # consecutive scans cannot read each other's stale data.
 declare -g SCAN_CSV_PREFIX=""
 
-# Byte offset into SCAN_CSV_PREFIX-01.csv consumed by _scan_refresh_data
-# on the previous tick. Lets the next tick read only the appended bytes
-# instead of re-parsing the whole growing CSV every second.
-declare -g SCAN_CSV_BYTES_READ=0
-
 # Default duration (seconds) for the non-live "quick" scans used by
 # the plain interactive picker and explicit --clone "SSID" resolution.
 # These need monitor mode + a capture window (unlike the old instant
@@ -127,7 +122,7 @@ _scan_exit_monitor_mode() {
 # unique per scan session so two consecutive scans cannot read each
 # other's stale CSV (or get file-rotation rollover).
 #
-# Globals set: SCAN_AIRODUMP_PID, SCAN_CSV_PREFIX, SCAN_CSV_BYTES_READ.
+# Globals set: SCAN_AIRODUMP_PID, SCAN_CSV_PREFIX.
 # Returns 0 on success, 1 on airodump-ng failure to start.
 _scan_start_capture() {
     local iface="$1"
@@ -135,7 +130,6 @@ _scan_start_capture() {
     # Fresh, unique prefix per scan session. `airodump-ng --write X`
     # writes X-01.csv (and X-01.cap, which we don't keep).
     SCAN_CSV_PREFIX="${TMP_DIR}/scan_airodump_$$_$(date +%s%N)"
-    SCAN_CSV_BYTES_READ=0
 
     local chanlist
     chanlist="$(_scan_channels)"
@@ -169,8 +163,7 @@ _scan_start_capture() {
 
 # Stop the running airodump-ng and clean up its on-disk artifacts.
 # Idempotent: safe to call twice or before _scan_start_capture.
-# Globals cleared: SCAN_AIRODUMP_PID, SCAN_CSV_PREFIX,
-# SCAN_CSV_BYTES_READ.
+# Globals cleared: SCAN_AIRODUMP_PID, SCAN_CSV_PREFIX.
 _scan_stop_capture() {
     if [[ -n "${SCAN_AIRODUMP_PID}" ]]; then
         kill "${SCAN_AIRODUMP_PID}" 2>/dev/null
@@ -195,36 +188,26 @@ _scan_stop_capture() {
         rm -f "${SCAN_CSV_PREFIX}"-* 2>/dev/null
         SCAN_CSV_PREFIX=""
     fi
-    SCAN_CSV_BYTES_READ=0
 }
 
-# Read only the bytes appended to the CSV since the last refresh and
-# merge them into SCAN_AP_INFO. Per-BSSID signal is a running MAX
-# (strongest seen), so the live table shows the best signal we have
-# for each BSSID across the whole scan window.
+# Refresh SCAN_AP_INFO from airodump-ng's CSV. Per-BSSID signal is a
+# running MAX (strongest seen), so the live table shows the best signal
+# we have for each BSSID across the whole scan window.
 #
-# Idempotent: calling with no new bytes is a no-op.
+# airodump-ng rewrites the CSV from offset 0 on every dump (fseek to 0,
+# full table), so "read only appended bytes" corrupts parsing when the
+# file is rewritten or shrinks. The file is small; re-parse it in full
+# and merge into the accumulated map.
+#
+# Idempotent: repeated calls simply merge the current CSV again.
 _scan_refresh_data() {
     local csv_file="${SCAN_CSV_PREFIX}-01.csv"
     [[ -s "${csv_file}" ]] || return 0
 
-    local current_size
-    current_size=$(stat -c '%s' "${csv_file}" 2>/dev/null || echo 0)
-    (( current_size > SCAN_CSV_BYTES_READ )) || return 0
-
-    # Read only the appended bytes. tail -c +N is 1-indexed and reads
-    # from byte N to EOF; add 1 to skip the byte we already consumed.
-    local new_bytes
-    new_bytes=$(tail -c "+$((SCAN_CSV_BYTES_READ + 1))" "${csv_file}" 2>/dev/null) || return 0
-    SCAN_CSV_BYTES_READ=${current_size}
-
-    # The new bytes can include a partial last line (mid-flush) or a
-    # complete AP block write — both fine for awk. We pipe the bytes
-    # into awk directly instead of touching /dev/stdin to keep
-    # behavior portable across bash versions where `[[ -s ]]` on a
-    # pipe can be unreliable.
+    # Read the current AP section as a snapshot; a partially-written last
+    # line is ignored by awk and caught on the next refresh.
     local parsed=""
-    parsed=$(printf '%s' "${new_bytes}" | awk -F', ' '
+    parsed=$(awk -F', ' '
         function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
         function is_bssid(s) {
             return s ~ /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/
@@ -244,8 +227,10 @@ _scan_refresh_data() {
             printf "%s\037%s\037%s\037%s\037%s\037%s\n", \
                 bssid, essid, channel, privacy, auth, power
         }
-    ') || parsed=""
+    ' "${csv_file}") || parsed=""
 
+    local bssid essid channel privacy auth power
+    local prev_signal
     while IFS=$'\037' read -r bssid essid channel privacy auth power; do
         [[ -z "${bssid}" ]] && continue
         [[ "${#bssid}" -ne 17 ]] && continue
@@ -262,17 +247,16 @@ _scan_refresh_data() {
         security="$(_scan_classify_security "${privacy}" "${auth}")"
 
         # Running-max signal. airodump-ng rewrites the same BSSID row
-        # on every beacon update; we want the strongest power seen
-        # across the whole scan window. New BSSIDs (or ones whose
-        # current entry is N/A) just take the new value.
+        # on every dump; keep the strongest numeric value seen. A new
+        # N/A (or malformed) power must not erase an earlier real value.
         if [[ -n "${SCAN_AP_INFO[${bssid}]:-}" ]]; then
             IFS='|' read -r _ _ _ prev_signal <<< "${SCAN_AP_INFO[${bssid}]}"
-            if [[ "${prev_signal}" == "N/A" || "${power}" == "N/A" ]]; then
-                : # keep prev signal if we already have a real value
-            elif (( power > prev_signal )); then
-                : # power is already stronger; fall through to write
-            else
-                continue
+            if [[ "${prev_signal}" =~ ^-?[0-9]+$ ]]; then
+                if [[ ! "${power}" =~ ^-?[0-9]+$ ]] || (( power <= prev_signal )); then
+                    power="${prev_signal}"
+                fi
+            elif [[ ! "${power}" =~ ^-?[0-9]+$ ]]; then
+                power="N/A"
             fi
         fi
 
@@ -420,8 +404,6 @@ scan_run_background() {
     # Take ownership of teardown: any exit from this function (normal,
     # error, or signal) restores the radio and kills airodump-ng.
     _scan_install_exit_traps "${iface}"
-    # shellcheck disable=SC2064  # we want iface captured at install time
-    trap "_scan_stop_capture; _scan_exit_monitor_mode '${iface}'; exit 130" INT TERM
 
     _scan_enter_monitor_mode "${iface}" || {
         _scan_stop_capture
@@ -467,8 +449,6 @@ scan_run_live() {
     }
 
     _scan_install_exit_traps "${iface}"
-    # shellcheck disable=SC2064
-    trap "_scan_stop_capture; _scan_exit_monitor_mode '${iface}'; exit 130" INT TERM
 
     log "Switching ${iface} to monitor mode for live scan..."
     _scan_enter_monitor_mode "${iface}" || {
@@ -560,13 +540,25 @@ declare -g _SCAN_PREV_EXIT_TRAP=""
 declare -g _SCAN_PREV_INT_TRAP=""
 declare -g _SCAN_PREV_TERM_TRAP=""
 
+_scan_capture_trap_body() {
+    local sig="$1" raw
+    raw=$(trap -p "${sig}") || return 0
+    [[ -n "${raw}" ]] || return 0
+    raw="${raw#trap -- \'}"
+    raw="${raw%\' *}"
+    printf '%s' "${raw}"
+}
+
 _scan_install_exit_traps() {
-    local iface="$1"
-    _SCAN_PREV_EXIT_TRAP=$(trap -p EXIT | sed -e "s/^trap -- '//" -e "s/'$//")
-    _SCAN_PREV_INT_TRAP=$(trap -p INT | sed -e "s/^trap -- '//" -e "s/'$//")
-    _SCAN_PREV_TERM_TRAP=$(trap -p TERM | sed -e "s/^trap -- '//" -e "s/'$//")
+    local iface="$1" iface_q
+    _SCAN_PREV_EXIT_TRAP=$(_scan_capture_trap_body EXIT)
+    _SCAN_PREV_INT_TRAP=$(_scan_capture_trap_body INT)
+    _SCAN_PREV_TERM_TRAP=$(_scan_capture_trap_body TERM)
+    printf -v iface_q '%q' "${iface}"
     # shellcheck disable=SC2064
-    trap "_scan_finish '${iface}'" EXIT
+    trap "_scan_finish ${iface_q}" EXIT
+    # shellcheck disable=SC2064
+    trap "_scan_finish ${iface_q}; exit 130" INT TERM
 }
 
 _scan_clear_exit_traps() {
@@ -576,7 +568,18 @@ _scan_clear_exit_traps() {
     else
         trap - EXIT
     fi
-    trap - INT TERM
+    if [[ -n "${_SCAN_PREV_INT_TRAP}" ]]; then
+        # shellcheck disable=SC2064
+        trap "${_SCAN_PREV_INT_TRAP}" INT
+    else
+        trap - INT
+    fi
+    if [[ -n "${_SCAN_PREV_TERM_TRAP}" ]]; then
+        # shellcheck disable=SC2064
+        trap "${_SCAN_PREV_TERM_TRAP}" TERM
+    else
+        trap - TERM
+    fi
     _SCAN_PREV_EXIT_TRAP=""
     _SCAN_PREV_INT_TRAP=""
     _SCAN_PREV_TERM_TRAP=""
