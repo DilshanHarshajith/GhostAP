@@ -1,8 +1,9 @@
 #!/bin/bash
 
-configure_packet_capture() {    
+configure_packet_capture() {
     if ! command -v tshark >/dev/null; then
         warn "tshark not installed, packet capture will be unavailable"
+        DEFAULTS[PACKET_CAPTURE]=false
         return 1
     fi
 
@@ -23,7 +24,10 @@ configure_packet_capture() {
 
     if [[ "${DEFAULTS[PACKET_CAPTURE]}" == true ]]; then
         log "Configuring packet capture..."
-        enable_packet_capture
+        if ! enable_packet_capture; then
+            DEFAULTS[PACKET_CAPTURE]=false
+            return 1
+        fi
     else
         log "Packet capture disabled."
         return 0
@@ -40,6 +44,7 @@ enable_packet_capture(){
             if ! getcap "$(which tshark)" 2>/dev/null | grep -q "cap_net_raw,cap_net_admin"; then
                 warn "tshark requires root privileges or CAP_NET_RAW+CAP_NET_ADMIN capabilities"
                 warn "Run: sudo setcap cap_net_raw,cap_net_admin+eip \$(which tshark)"
+                DEFAULTS[PACKET_CAPTURE]=false
                 return 1
             fi
         fi
@@ -66,13 +71,22 @@ enable_packet_capture(){
         local check=0
         while [[ ${check} -lt 3 ]]; do
             sleep 1
-            if ! kill -0 "${TSHARK_PID}" 2>/dev/null; then
+            local tshark_state=""
+            if [[ -r "/proc/${TSHARK_PID}/stat" ]]; then
+                read -r _ _ tshark_state _ < "/proc/${TSHARK_PID}/stat"
+            fi
+            if ! kill -0 "${TSHARK_PID}" 2>/dev/null || [[ "${tshark_state}" == "Z" ]]; then
                 warn "tshark process died immediately after starting"
                 warn "Check error log: ${capture_err}"
                 if [[ -f "${capture_err}" ]]; then
                     warn "Last error: $(tail -3 "${capture_err}")"
                 fi
+                wait "${TSHARK_PID}" 2>/dev/null || true
+                rm -f "${TMP_CAPTURE}"
+                TMP_CAPTURE=""
+                CAPTURE_FILE=""
                 TSHARK_PID=""
+                DEFAULTS[PACKET_CAPTURE]=false
                 return 1
             fi
             ((check++))
@@ -90,7 +104,11 @@ enable_packet_capture(){
             if kill -0 "${TSHARK_PID}" 2>/dev/null; then
                 kill "${TSHARK_PID}" 2>/dev/null
             fi
+            rm -f "${TMP_CAPTURE}"
+            TMP_CAPTURE=""
+            CAPTURE_FILE=""
             TSHARK_PID=""
+            DEFAULTS[PACKET_CAPTURE]=false
             return 1
         fi
         
