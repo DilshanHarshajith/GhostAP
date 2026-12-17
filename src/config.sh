@@ -151,6 +151,9 @@ parse_arguments() {
                 ;;
             --save)
                 [[ -z "${2:-}" ]] && error "Missing argument for --save"
+                if [[ "$2" == */* || "$2" == .* || "$2" == *$'\n'* || "$2" == *$'\r'* ]]; then
+                    error "Invalid configuration name: $2 (must not contain '/' or start with '.')"
+                fi
                 CONFIG_NAME="$2"
                 SAVE_CONFIG=true
                 shift 2
@@ -169,6 +172,7 @@ parse_arguments() {
                 ;;
             -c|--channel)
                 [[ -z "${2:-}" ]] && error "Missing argument for $1"
+                validate_channel "$2" || error "Invalid channel: $2 (2.4GHz: 1-14 | 5GHz: supported channels)"
                 DEFAULTS[CHANNEL]="$2"
                 ARG[CHANNEL]=1
                 shift 2
@@ -186,6 +190,7 @@ parse_arguments() {
 
             --security)
                 [[ -z "${2:-}" ]] && error "Missing argument for $1"
+                [[ "$2" =~ ^(open|wpa2|wpa3)$ ]] || error "Invalid security type: $2 (must be open, wpa2, or wpa3)"
                 DEFAULTS[SECURITY]="$2"
                 ARG[SECURITY]=1
                 shift 2
@@ -198,12 +203,14 @@ parse_arguments() {
                 ;;
             --subnet)
                 [[ -z "${2:-}" ]] && error "Missing argument for $1"
+                validate_subnet_octet "$2" || error "Invalid subnet octet: $2 (expected 0-255)"
                 DEFAULTS[SUBNET]="$2"
                 ARG[SUBNET]=1
                 shift 2
                 ;;
             --dns)
                 [[ -z "${2:-}" ]] && error "Missing argument for $1"
+                validate_ip "$2" || error "Invalid DNS IP address: $2"
                 DEFAULTS[DNS]="$2"
                 ARG[DNS]=1
                 shift 2
@@ -253,6 +260,7 @@ parse_arguments() {
                 ;;
             --vpn-creds)
                 [[ -z "${2:-}" ]] && error "Missing argument for $1"
+                [[ "$2" =~ ^[^:]+:.+$ ]] || error "Invalid VPN credentials: expected USER:PASS"
                 DEFAULTS[VPN_CREDS]="${2}"
                 ARG[VPN_CREDS]=1
                 shift 2
@@ -271,6 +279,7 @@ parse_arguments() {
                 ;;
             --spoof-target)
                 [[ -z "${2:-}" ]] && error "Missing argument for $1"
+                validate_ip "$2" || error "Invalid spoof target IP address: $2"
                 DEFAULTS[SPOOF_TARGET_IP]="$2"
                 ARG[SPOOF_TARGET_IP]=1
                 shift 2
@@ -354,6 +363,7 @@ parse_arguments() {
                 ;;
             --proxy-host)
                 [[ -z "${2:-}" ]] && error "Missing argument for $1"
+                validate_host "$2" || error "Invalid proxy host: $2 (expected hostname or IPv4 address)"
                 DEFAULTS[PROXY_HOST]="$2"
                 DEFAULTS[PROXY_ENABLED]=true # Implicitly enable proxy if setting host
                 ARG[PROXY_ENABLED]=1
@@ -362,6 +372,7 @@ parse_arguments() {
                 ;;
             --proxy-port)
                 [[ -z "${2:-}" ]] && error "Missing argument for $1"
+                validate_port "$2" || error "Invalid proxy port: $2 (expected 1-65535)"
                 DEFAULTS[PROXY_PORT]="$2"
                 DEFAULTS[PROXY_ENABLED]=true
                 ARG[PROXY_ENABLED]=1
@@ -370,7 +381,14 @@ parse_arguments() {
                 ;;
             --proxy-type)
                 [[ -z "${2:-}" ]] && error "Missing argument for $1"
-                DEFAULTS[PROXY_TYPE]="$2"
+                case "${2,,}" in
+                    http|socks4|socks5)
+                        DEFAULTS[PROXY_TYPE]="${2,,}"
+                        ;;
+                    *)
+                        error "Invalid proxy type: $2 (must be http, socks4, or socks5)"
+                        ;;
+                esac
                 ARG[PROXY_TYPE]=1
                 shift 2
                 ;;

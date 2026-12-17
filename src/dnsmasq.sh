@@ -41,7 +41,7 @@ configure_dhcp() {
             while true; do
                 read -r -p "Subnet (third octet) [${DEFAULTS[SUBNET]}]: " user_input
                 subnet_oct="${user_input:-${DEFAULTS[SUBNET]}}"
-                if [[ "${subnet_oct}" =~ ^[0-9]+$ ]] && ((subnet_oct >= 0 && subnet_oct <= 255)); then
+                if validate_subnet_octet "${subnet_oct}"; then
                     break
                 else
                     echo "Invalid subnet octet. Please enter 0-255"
@@ -58,7 +58,7 @@ configure_dhcp() {
         fi
     fi
     
-    if { ! [[ "${subnet_oct}" =~ ^[0-9]+$ ]] || ! ((subnet_oct >= 0 && subnet_oct <= 255)); }; then
+    if ! validate_subnet_octet "${subnet_oct}"; then
         warn "Invalid subnet octet: ${subnet_oct} (must be 0-255). Skipping DHCP configuration."
         return 1
     fi

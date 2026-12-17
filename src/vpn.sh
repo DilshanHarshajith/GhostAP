@@ -71,6 +71,11 @@ configure_vpn() {
             if grep -q "^auth-user-pass" "$vpn_config"; then
                 # Guard credential prompt — only prompt in interactive mode.
                 # In non-interactive mode require credentials to be passed via --vpn-creds.
+                if [[ -n "${vpn_creds}" && ! "${vpn_creds}" =~ ^[^:]+:.+$ ]]; then
+                    warn "Invalid VPN credentials format: expected USER:PASS. Skipping VPN feature."
+                    DEFAULTS[VPN_ROUTING]=false
+                    return 1
+                fi
                 if [[ -z "${vpn_creds}" ]]; then
                     if [[ "${INTERACTIVE_MODE}" != true ]]; then
                         warn "OpenVPN config requires credentials. Pass them with --vpn-creds user:pass. Skipping VPN feature."
@@ -166,6 +171,11 @@ configure_vpn() {
 
     # If an interface was directly specified (--vpn-interface), use it as-is.
     elif [[ -n "${vpn_interface}" ]]; then
+        if ! ip link show "${vpn_interface}" >/dev/null 2>&1; then
+            warn "VPN interface ${vpn_interface} not found. Skipping VPN feature."
+            DEFAULTS[VPN_ROUTING]=false
+            return 1
+        fi
         log "Using pre-specified VPN interface: ${vpn_interface}"
 
     else

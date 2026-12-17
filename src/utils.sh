@@ -174,6 +174,26 @@ validate_ip() {
     return 0
 }
 
+validate_subnet_octet() {
+    local octet="$1"
+    [[ ${octet} =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1
+    (( 10#${octet} <= 255 ))
+}
+
+# Accept an IPv4 address or a plain DNS hostname (for proxy hosts etc.).
+validate_host() {
+    local host="$1"
+    if validate_ip "${host}"; then
+        return 0
+    fi
+    # Do not let malformed dotted-quad-like strings fall through as hostnames.
+    if [[ "${host}" =~ ^[0-9.]+$ ]]; then
+        return 1
+    fi
+    [[ ${#host} -le 253 ]] || return 1
+    [[ "${host}" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$ ]]
+}
+
 validate_channel() {
     local channel="$1"
     [[ "${channel}" =~ ^[0-9]+$ ]] || return 1

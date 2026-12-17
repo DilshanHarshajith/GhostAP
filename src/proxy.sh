@@ -116,18 +116,35 @@ configure_proxy() {
                 DEFAULTS[PROXY_ENABLED]=false
                 return 1
             fi
+            if ! validate_host "${DEFAULTS[PROXY_HOST]}"; then
+                warn "Invalid proxy host: ${DEFAULTS[PROXY_HOST]}. Skipping proxy feature."
+                DEFAULTS[PROXY_ENABLED]=false
+                return 1
+            fi
         fi
-        
-        if [[ -z "${DEFAULTS[PROXY_PORT]}" ]]; then
-            warn "Proxy port is required (use --proxy-port). Skipping proxy feature."
+
+        if ! validate_port "${DEFAULTS[PROXY_PORT]:-}"; then
+            warn "Invalid proxy port: ${DEFAULTS[PROXY_PORT]:-<empty>} (expected 1-65535). Skipping proxy feature."
             DEFAULTS[PROXY_ENABLED]=false
             return 1
         fi
 
-        if [[ "${proxy_mode}" == "TRANSPARENT_UPSTREAM" && -z "${DEFAULTS[PROXY_TYPE]}" ]]; then
-            warn "Proxy type is required for Upstream Proxy (use --proxy-type). Skipping proxy feature."
-            DEFAULTS[PROXY_ENABLED]=false
-            return 1
+        if [[ "${proxy_mode}" == "TRANSPARENT_UPSTREAM" ]]; then
+            if [[ -z "${DEFAULTS[PROXY_TYPE]}" ]]; then
+                warn "Proxy type is required for Upstream Proxy (use --proxy-type). Skipping proxy feature."
+                DEFAULTS[PROXY_ENABLED]=false
+                return 1
+            fi
+            case "${DEFAULTS[PROXY_TYPE],,}" in
+                http|socks4|socks5)
+                    DEFAULTS[PROXY_TYPE]="${DEFAULTS[PROXY_TYPE],,}"
+                    ;;
+                *)
+                    warn "Invalid proxy type: ${DEFAULTS[PROXY_TYPE]} (must be http, socks4, or socks5). Skipping proxy feature."
+                    DEFAULTS[PROXY_ENABLED]=false
+                    return 1
+                    ;;
+            esac
         fi
     fi
 

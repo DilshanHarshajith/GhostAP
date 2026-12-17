@@ -89,6 +89,12 @@ configure_internet_sharing() {
         fi
     fi
 
+    if ! ip link show "${DEFAULTS[SOURCE_INTERFACE]}" >/dev/null 2>&1; then
+        warn "Source interface ${DEFAULTS[SOURCE_INTERFACE]} not found. Skipping internet sharing."
+        DEFAULTS[INTERNET_SHARING]=false
+        return 1
+    fi
+
     if ! ping -I "${DEFAULTS[SOURCE_INTERFACE]}" -c 1 -W 2 8.8.8.8 >/dev/null 2>&1; then
         warn "No internet connectivity detected on source interface ${DEFAULTS[SOURCE_INTERFACE]}"
     fi
