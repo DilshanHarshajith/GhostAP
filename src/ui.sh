@@ -448,9 +448,14 @@ show_status() {
     echo "              GhostAP Status               "
     echo "=========================================="
     echo "Interface: ${DEFAULTS[INTERFACE]}"
-    echo "SSID: ${DEFAULTS[SSID]}"
-    echo "Channel: ${DEFAULTS[CHANNEL]}"
-    echo "Security: ${DEFAULTS[SECURITY]}"
+    if [[ "${DEFAULTS[ETHERNET_MODE]}" == true ]]; then
+        echo "Mode: Ethernet AP (hostapd skipped)"
+    else
+        echo "Mode: Wireless AP"
+        echo "SSID: ${DEFAULTS[SSID]}"
+        echo "Channel: ${DEFAULTS[CHANNEL]}"
+        echo "Security: ${DEFAULTS[SECURITY]}"
+    fi
     echo "IP Address: 192.168.${DEFAULTS[SUBNET]}.1"
     echo "DHCP Range: 192.168.${DEFAULTS[SUBNET]}.10-250"
     echo "DNS Server: ${DEFAULTS[DNS]}"

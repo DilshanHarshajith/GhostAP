@@ -470,9 +470,17 @@ _mon_header() {
 # SCAN_SIGNAL_UNKNOWN sentinel and tab-prefix numeric-sort idiom).
 _mon_build_lines() {
     local -n _out="$1"
+    local title="GhostAP Live Monitor — ${DEFAULTS[INTERFACE]}"
+
+    if [[ "${DEFAULTS[ETHERNET_MODE]}" == true ]]; then
+        title+="  Ethernet AP"
+    else
+        title+="  SSID:\"${DEFAULTS[SSID]:-}\"  CH:${DEFAULTS[CHANNEL]:-}"
+    fi
+    title+="  Clients:${#MONITOR_CLIENTS[@]}   $(date '+%H:%M:%S')"
 
     _out=()
-    _out+=("GhostAP Live Monitor — ${DEFAULTS[INTERFACE]}  SSID:\"${DEFAULTS[SSID]:-}\"  CH:${DEFAULTS[CHANNEL]:-}  Clients:${#MONITOR_CLIENTS[@]}   $(date '+%H:%M:%S')")
+    _out+=("${title}")
     _out+=("--------------------------------------------------------------------------------")
     _out+=("$(_mon_header)")
     _out+=("--------------------------------------------------------------------------------")
