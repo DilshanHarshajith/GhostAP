@@ -19,7 +19,7 @@ A comprehensive Bash script for creating wireless access points with advanced fe
 - **VPN Kill Switch**: Prevent traffic leaks with a built-in firewall kill switch
 - **Intercept Traffic**: Easily bridge traffic to tools like `mitmproxy`, `Burp Suite`, or `Wireshark`
 - **Interactive & CLI Modes**: Flexible configuration options
-- **Configuration Management**: Save and load configurations with CLI argument overrides
+- **Preset Management**: Save and load presets with CLI argument overrides
 - **Comprehensive Logging**: Detailed operation logs for all services
 
 ## Requirements
@@ -226,8 +226,8 @@ sudo ./GhostAP.sh -i wlan0 -s "VPNAccess" --vpn-interface tun0
 | Option                 | Description                          |
 | ---------------------- | ------------------------------------ |
 | `--int, --interactive` | Start in interactive mode            |
-| `--config FILE`        | Load configuration from file         |
-| `--save NAME`          | Save current configuration with name |
+| `--preset FILE`        | Load preset from file                |
+| `--save NAME`          | Save current settings as a preset    |
 | `--help`               | Show help message                    |
 
 ### Interface Options
@@ -293,29 +293,29 @@ sudo ./GhostAP.sh -i wlan0 -s "VPNAccess" --vpn-interface tun0
 | `--vpn-interface IFACE` | Use an existing VPN interface             |
 | `--vpn-creds USER:PASS` | OpenVPN credentials (non-interactive)     |
 
-## Configuration Management
+## Preset Management
 
-### Saving Configurations
+### Saving Presets
 
 ```bash
-sudo ./GhostAP.sh --save myconfig -i wlan0 -s "MyAP" --security wpa2 --password "password"
+sudo ./GhostAP.sh --save mypreset -i wlan0 -s "MyAP" --security wpa2 --password "password"
 ```
 
-### Loading Configurations
+### Loading Presets
 
 ```bash
-sudo ./GhostAP.sh --config /path/to/myconfig.conf
+sudo ./GhostAP.sh --preset /path/to/mypreset.conf
 # Relative paths are also supported:
-sudo ./GhostAP.sh --config myconfig.conf
+sudo ./GhostAP.sh --preset mypreset.conf
 ```
 
 > [!NOTE]
-> Command-line arguments always take precedence over configuration file settings.
+> Command-line arguments always take precedence over preset settings.
 
-### Configuration File Format
+### Preset File Format
 
 ```ini
-# Network Configuration
+# Network Settings
 INTERFACE="wlan0"
 ETHERNET_MODE="false"
 SSID="MyAccessPoint"
@@ -519,7 +519,7 @@ GhostAP/
 └── src/
     ├── globals.sh       # Global variables and constants
     ├── utils.sh         # Logging, validation, cleanup functions
-    ├── config.sh        # Configuration management and argument parsing
+    ├── config.sh        # Preset management and argument parsing
     ├── ui.sh            # User interface and status display
     ├── network.sh       # Network interface discovery and forwarding helpers
     ├── interface.sh     # Wireless/ethernet AP interface management

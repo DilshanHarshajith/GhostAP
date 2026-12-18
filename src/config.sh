@@ -1,12 +1,12 @@
 #!/bin/bash
 
-declare -g ENCODED_CONFIG_VALUE=""
-declare -g DECODED_CONFIG_VALUE=""
+declare -g ENCODED_PRESET_VALUE=""
+declare -g DECODED_PRESET_VALUE=""
 
-# Encode a config value for single-line KEY="value" storage.
+# Encode a preset value for single-line KEY="value" storage.
 # Escapes backslash, double-quote, and line/tab control chars so values can
-# never break out of the quoted field or inject additional config keys.
-_config_encode_value() {
+# never break out of the quoted field or inject additional preset keys.
+_preset_encode_value() {
     local value="$1" out="" ch i
     for ((i=0; i<${#value}; i++)); do
         ch="${value:i:1}"
@@ -19,12 +19,12 @@ _config_encode_value() {
             *) out+="${ch}" ;;
         esac
     done
-    ENCODED_CONFIG_VALUE="${out}"
+    ENCODED_PRESET_VALUE="${out}"
 }
 
-# Decode escapes written by _config_encode_value. Unknown escapes are kept
-# verbatim so pre-existing hand-written configs remain compatible.
-_config_decode_value() {
+# Decode escapes written by _preset_encode_value. Unknown escapes are kept
+# verbatim so pre-existing hand-written presets remain compatible.
+_preset_decode_value() {
     local value="$1" out="" ch next i=0 len=${#value}
     while (( i < len )); do
         ch="${value:i:1}"
@@ -48,13 +48,13 @@ _config_decode_value() {
             i=$((i+1))
         fi
     done
-    DECODED_CONFIG_VALUE="${out}"
+    DECODED_PRESET_VALUE="${out}"
 }
 
-load_config() {
-    [[ -f "${CONFIG_FILE}" ]] || return 0
+load_preset() {
+    [[ -f "${PRESET_FILE}" ]] || return 0
     
-    log "Loading configuration from ${CONFIG_FILE}"
+    log "Loading preset from ${PRESET_FILE}"
     while IFS= read -r line; do
         # Skip blank lines and comments
         [[ "${line}" =~ ^[[:space:]]*# ]] && continue
@@ -75,51 +75,51 @@ load_config() {
         if [[ "${value}" == \"*\" && ${#value} -ge 2 ]]; then
             value="${value#\"}"
             value="${value%\"}"
-            _config_decode_value "${value}"
-            value="${DECODED_CONFIG_VALUE}"
+            _preset_decode_value "${value}"
+            value="${DECODED_PRESET_VALUE}"
         elif [[ "${value}" == \'*\' && ${#value} -ge 2 ]]; then
             value="${value#\'}"
             value="${value%\'}"
         fi
 
         if [[ -v DEFAULTS[${key}] ]]; then
-            # Priority: CLI arguments (ARG) > Config file > Defaults
+            # Priority: CLI arguments (ARG) > Preset file > Defaults
             if [[ -z "${ARG[${key}]}" ]]; then
                 DEFAULTS[${key}]="${value}"
-                debug "Loaded config from file: ${key}=${value}"
+                debug "Loaded preset value: ${key}=${value}"
             else
-                debug "Skipping config file value for ${key} (already set via CLI)"
+                debug "Skipping preset value for ${key} (already set via CLI)"
             fi
         else
-            warn "Unknown configuration key: '${key}' in ${CONFIG_FILE}"
+            warn "Unknown preset key: '${key}' in ${PRESET_FILE}"
         fi
-    done < "${CONFIG_FILE}"
+    done < "${PRESET_FILE}"
 }
 
-save_config() {
-    local default_config_name=$(basename "${CONFIG_FILE}" .conf)
-    if [[ "${SAVE_CONFIG}" != true && "${INTERACTIVE_MODE}" = true ]]; then
-        ui_ask save "Save configuration? [y/N]: " "N" || return $?
+save_preset() {
+    local default_preset_name=$(basename "${PRESET_FILE}" .conf)
+    if [[ "${SAVE_PRESET}" != true && "${INTERACTIVE_MODE}" = true ]]; then
+        ui_ask save "Save preset? [y/N]: " "N" || return $?
         if [[ "${save}" =~ ^[Yy]$ ]]; then
-            SAVE_CONFIG=true
-            ui_ask CONFIG_NAME "Enter configuration name [default: ${default_config_name}]: " "${default_config_name}" || return $?
+            SAVE_PRESET=true
+            ui_ask PRESET_NAME "Enter preset name [default: ${default_preset_name}]: " "${default_preset_name}" || return $?
         fi
     fi
  
-    [[ "${SAVE_CONFIG}" == true ]] || return 0
-    log "Saving current configuration..."
-    local config_file="${SETUP_DIR}/${CONFIG_NAME:-${default_config_name}}.conf"
-    log "Saving configuration to ${config_file}"
+    [[ "${SAVE_PRESET}" == true ]] || return 0
+    log "Saving current preset..."
+    local preset_file="${SETUP_DIR}/${PRESET_NAME:-${default_preset_name}}.conf"
+    log "Saving preset to ${preset_file}"
 
 	{
-		echo "# GhostAP Configuration File"
+		echo "# GhostAP Preset File"
 		echo
 
 		while IFS= read -r key; do
-			_config_encode_value "${DEFAULTS[$key]}"
-			printf '%s="%s"\n' "$key" "${ENCODED_CONFIG_VALUE}"
+			_preset_encode_value "${DEFAULTS[$key]}"
+			printf '%s="%s"\n' "$key" "${ENCODED_PRESET_VALUE}"
 		done < <(printf '%s\n' "${!DEFAULTS[@]}" | LC_ALL=C sort)
-	} > "$config_file"
+	} > "$preset_file"
 }
 
 parse_arguments() {
@@ -135,27 +135,27 @@ parse_arguments() {
                 ARG[ETHERNET_MODE]=1
                 shift
                 ;;
-            --config)
-                [[ -z "${2:-}" ]] && error "Missing argument for --config"
-                CONFIG_FILE="$2"
-                if [[ "${CONFIG_FILE}" != *.* && "${CONFIG_FILE}" != */* ]]; then
-                    # Bare name (e.g. "myconfig") -> load from setups dir
-                    CONFIG_FILE="${SETUP_DIR}/${CONFIG_FILE}.conf"
-                elif [[ "${CONFIG_FILE}" != /* ]]; then
+            --preset)
+                [[ -z "${2:-}" ]] && error "Missing argument for --preset"
+                PRESET_FILE="$2"
+                if [[ "${PRESET_FILE}" != *.* && "${PRESET_FILE}" != */* ]]; then
+                    # Bare name (e.g. "mypreset") -> load from setups dir
+                    PRESET_FILE="${SETUP_DIR}/${PRESET_FILE}.conf"
+                elif [[ "${PRESET_FILE}" != /* ]]; then
                     # Relative path -> resolve from working directory
-                    CONFIG_FILE="${WORKING_DIR}/${CONFIG_FILE}"
+                    PRESET_FILE="${WORKING_DIR}/${PRESET_FILE}"
                 fi
                 # Absolute paths are used as-is
-                [[ -f "${CONFIG_FILE}" ]] || error "Configuration file not found: ${CONFIG_FILE}"
+                [[ -f "${PRESET_FILE}" ]] || error "Preset file not found: ${PRESET_FILE}"
                 shift 2
                 ;;
             --save)
                 [[ -z "${2:-}" ]] && error "Missing argument for --save"
                 if [[ "$2" == */* || "$2" == .* || "$2" == *$'\n'* || "$2" == *$'\r'* ]]; then
-                    error "Invalid configuration name: $2 (must not contain '/' or start with '.')"
+                    error "Invalid preset name: $2 (must not contain '/' or start with '.')"
                 fi
-                CONFIG_NAME="$2"
-                SAVE_CONFIG=true
+                PRESET_NAME="$2"
+                SAVE_PRESET=true
                 shift 2
                 ;;
             -i|--interface)

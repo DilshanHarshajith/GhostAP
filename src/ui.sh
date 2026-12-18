@@ -495,8 +495,8 @@ Basic Options:
   --int, --interactive          Start in interactive mode (default: auto-detect)
                                  Press Ctrl+Backspace at a prompt to return to
                                  the previous setting.
-  --config FILE                 Load configuration from file
-  --save NAME                   Save current configuration to file with specified name
+  --preset FILE                 Load preset from file
+  --save NAME                   Save current settings as a preset with specified name
   --help, -h                    Show this help message
 
 Interface Options:
@@ -616,9 +616,9 @@ Examples:
   # Upstream proxy via redsocks
   sudo $0 -i wlan0 -s "ProxyAP" --proxy --proxy-host 10.0.0.5 --proxy-port 3128 --proxy-type http
 
-  # Save and reload configuration
-  sudo $0 -i wlan0 -s "MyAP" --security wpa2 --password "secret" --save myconfig
-  sudo $0 --config myconfig
+  # Save and reload a preset
+  sudo $0 -i wlan0 -s "MyAP" --security wpa2 --password "secret" --save mypreset
+  sudo $0 --preset mypreset
 
   # ── Ethernet AP mode (downstream router, or a directly connected PC) ────
   # Topology A: Internet → eth0 (this machine) → eth1 → downstream router WAN → WiFi clients

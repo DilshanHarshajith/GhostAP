@@ -48,7 +48,7 @@ main() {
     log "GhostAP starting..."
     log "PID: $$, User: ${SUDO_USER:-$(whoami)}"
     
-    [[ -n "${CONFIG_FILE}" ]] && load_config
+    [[ -n "${PRESET_FILE}" ]] && load_preset
     
     # Configuration is replayable: Ctrl+Backspace can change an answer that
     # invalidates later questions (for example switching to Ethernet mode
@@ -88,7 +88,7 @@ main() {
                 spoof)                  configure_dns_spoof ;;
                 captive)                configure_captive_portal ;;
                 capture)                configure_packet_capture ;;
-                save)                   save_config ;;
+                save)                   save_preset ;;
             esac
             rc=$?
 

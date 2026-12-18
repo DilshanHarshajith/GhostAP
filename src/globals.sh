@@ -104,15 +104,15 @@ declare -A DEFAULTS=(
 declare -A ARG
 
 declare -g INTERACTIVE_MODE=false
-declare -g SAVE_CONFIG=false
-declare -g CONFIG_FILE="${SETUP_DIR}/default.conf"
+declare -g SAVE_PRESET=false
+declare -g PRESET_FILE="${SETUP_DIR}/default.conf"
 
-# --scan-aps: one-shot standalone AP survey, not a saved config setting
+# --scan-aps: one-shot standalone AP survey, not a saved preset setting
 declare -g SCAN_APS_ONLY=false
 declare -g SCAN_APS_DURATION=15
 
 # Connected-client monitor (see src/monitor.sh). These are runtime knobs,
-# not saved-config settings — they describe how the live client dashboard
+# not saved-preset settings — they describe how the live client dashboard
 # behaves while the AP is running.
 # Refresh cadence for the live client dashboard (seconds). 2s keeps signal
 # freshness without the fork cost of scanning every second.
