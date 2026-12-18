@@ -662,7 +662,7 @@ configure_clone_live_scan() {
     mapfile -t labels < <(scan_table_to_labels)
 
     local choice
-    choice=$(select_from_list "Select AP to clone:" "${labels[@]}")
+    select_from_list choice "Select AP to clone:" "${labels[@]}"
 
     local row
     row="$(scan_table_row_for_label "${choice}")" || return 1
@@ -694,7 +694,7 @@ configure_clone_quick_scan() {
     mapfile -t labels < <(scan_table_to_labels)
 
     local choice
-    choice=$(select_from_list "Select Access Point for cloning interface:" "${labels[@]}")
+    select_from_list choice "Select Access Point for cloning interface:" "${labels[@]}"
 
     local row
     row="$(scan_table_row_for_label "${choice}")" || return 1

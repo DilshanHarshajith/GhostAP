@@ -99,10 +99,10 @@ load_config() {
 save_config() {
     local default_config_name=$(basename "${CONFIG_FILE}" .conf)
     if [[ "${SAVE_CONFIG}" != true && "${INTERACTIVE_MODE}" = true ]]; then
-        read -r -p "Save configuration? [y/N]: " save
+        ui_ask save "Save configuration? [y/N]: " "N"
         if [[ "${save}" =~ ^[Yy]$ ]]; then
             SAVE_CONFIG=true
-            read -r -p "Enter configuration name [default: ${default_config_name}]: " CONFIG_NAME
+            ui_ask CONFIG_NAME "Enter configuration name [default: ${default_config_name}]: " "${default_config_name}"
         fi
     fi
  

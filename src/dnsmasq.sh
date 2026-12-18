@@ -12,12 +12,13 @@ configure_dhcp() {
 
         if [[ -z "${ARG[DNS]}" ]]; then
             local dns_choice
-            dns_choice=$(select_from_list "DNS server:" 1 \
+            ui_commit_next _ui_commit_dns
+            select_from_list dns_choice "DNS server:" 1 \
                 "Google (8.8.8.8)" \
                 "Cloudflare (1.1.1.1)" \
                 "OpenDNS (208.67.222.222)" \
                 "Local (192.168.${subnet_oct}.1)" \
-                "Custom")
+                "Custom"
             
             case "${dns_choice}" in
                 "Google (8.8.8.8)") dns="8.8.8.8" ;;
@@ -25,28 +26,16 @@ configure_dhcp() {
                 "OpenDNS (208.67.222.222)") dns="208.67.222.222" ;;
                 "Local (192.168.${subnet_oct}.1)") dns="192.168.${subnet_oct}.1" ;;
                 "Custom") 
-                    while true; do
-                        read -r -p "DNS IP: " dns
-                        if validate_ip "${dns}"; then
-                            break
-                        else
-                            echo "Invalid IP address"
-                        fi
-                    done
+                    ui_commit_next _ui_commit_copy DEFAULTS[DNS]
+                    ui_ask dns "DNS IP: " "${dns}" validate_ip "Invalid IP address"
                     ;;
             esac
         fi
 
         if [[ -z "${ARG[SUBNET]}" ]]; then
-            while true; do
-                read -r -p "Subnet (third octet) [${DEFAULTS[SUBNET]}]: " user_input
-                subnet_oct="${user_input:-${DEFAULTS[SUBNET]}}"
-                if validate_subnet_octet "${subnet_oct}"; then
-                    break
-                else
-                    echo "Invalid subnet octet. Please enter 0-255"
-                fi
-            done
+            ui_commit_next _ui_commit_copy DEFAULTS[SUBNET]
+            ui_ask subnet_oct "Subnet (third octet) [${DEFAULTS[SUBNET]}]: " "${DEFAULTS[SUBNET]}" \
+                validate_subnet_octet "Invalid subnet octet. Please enter 0-255"
         fi
         
         if [[ -z "${ARG[SUBNET]}" ]]; then
@@ -103,7 +92,7 @@ _valid_spoof_domain() {
 configure_dns_spoof() {
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[DNS_SPOOFING]}" ]]; then
-            read -r -p "Enable DNS spoofing? (y/N): " enable_dns_spoofing
+            ui_ask_bool enable_dns_spoofing "Enable DNS spoofing? (y/N): " DEFAULTS[DNS_SPOOFING] N
             if [[ "${enable_dns_spoofing}" =~ ^[Yy]$ ]]; then  
                 DEFAULTS[DNS_SPOOFING]=true
             elif [[ "${enable_dns_spoofing}" =~ ^[Nn]$ ]]; then
@@ -112,7 +101,8 @@ configure_dns_spoof() {
         fi
         
         if [[ "${DEFAULTS[DNS_SPOOFING]}" == true && -z "${ARG[SPOOF_TARGET_IP]}" ]]; then
-            read -r -p "Default Target IP for spoofing (leave empty for AP IP): " target_ip
+            ui_commit_next _ui_commit_copy DEFAULTS[SPOOF_TARGET_IP]
+            ui_ask target_ip "Default Target IP for spoofing (leave empty for AP IP): " "${DEFAULTS[SPOOF_TARGET_IP]}"
             if [[ -n "${target_ip}" ]]; then
                 if validate_ip "${target_ip}"; then
                      DEFAULTS[SPOOF_TARGET_IP]="${target_ip}"
@@ -169,7 +159,9 @@ configure_dns_spoof() {
         done
     else
         local collected_domains=""
-        while read -r -p "Enter domains to spoof (format: domain.com or domain.com=1.2.3.4), empty line to finish: " spoof_entry && [[ -n "${spoof_entry}" ]]; do
+        while true; do
+            ui_ask spoof_entry "Enter domains to spoof (format: domain.com or domain.com=1.2.3.4), empty line to finish: " ""
+            [[ -n "${spoof_entry}" ]] || break
             if [[ "${spoof_entry}" == *"="* ]]; then
                 local domain="${spoof_entry%%=*}"
                 local target="${spoof_entry#*=}"
@@ -201,7 +193,7 @@ configure_dns_spoof() {
 configure_doh_blocking() {
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[BLOCK_DOH]}" ]]; then
-            read -r -p "Block DNS-over-HTTPS (DoH) to enforce DNS spoofing? (y/N): " enable_doh_blocking
+            ui_ask_bool enable_doh_blocking "Block DNS-over-HTTPS (DoH) to enforce DNS spoofing? (y/N): " DEFAULTS[BLOCK_DOH] N
             if [[ "${enable_doh_blocking}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[BLOCK_DOH]=true
             elif [[ "${enable_doh_blocking}" =~ ^[Nn]$ ]]; then

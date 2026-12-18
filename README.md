@@ -98,6 +98,12 @@ sudo ./GhostAP.sh --interactive
 > [!NOTE]
 > Interactive mode automatically selects the default option when only one choice is available (e.g., when you only have one wireless interface).
 
+> [!TIP]
+> Press `Enter` to accept a setting and move to the next one. Press
+> `Ctrl+Backspace` while answering a prompt to go back to the previous setting
+> and change it — the earlier answers stay pre-filled. Plain `Backspace` still
+> edits the current answer.
+
 ### Quick Start Examples
 
 #### Basic Open Access Point

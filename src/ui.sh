@@ -1,51 +1,346 @@
 #!/bin/bash
 
-select_from_list() {
-    local prompt="$1"
-    local default_choice=""
-    shift
+# ── Interactive prompts ──────────────────────────────────────────────────────
+# Every question asked in interactive mode is recorded in UI_HIST. Pressing
+# Ctrl+Backspace (0x08, or 0x1f on some terminals) while answering a question
+# walks back to the previous one and re-asks it and everything after it with
+# the earlier answers pre-filled. Plain Backspace (0x7f) still edits the
+# current answer.
+declare -g -A UI_HIST=()
+declare -g -i UI_HIST_LEN=0
+declare -g UI_BACK_ANSWER=""
+declare -g UI_COMMIT_FN=""
+declare -g UI_COMMIT_ARG=""
 
-    if [[ "$1" =~ ^[0-9]+$ ]]; then
+_ui_set_value() {
+    printf -v "$1" '%s' "$2"
+}
+
+# Read one answer, one byte at a time so Ctrl+Backspace can be intercepted.
+# Returns 2 when the user asks to go back to the previous setting.
+_ui_read_prompt() {
+    local prompt="$1" default="$2" silent="$3" outvar="$4"
+    local input="" ch
+
+    printf '%s' "${prompt}" >&2
+    while true; do
+        if ! IFS= read -r -s -n 1 ch; then
+            break   # EOF behaves like Enter
+        fi
+        case "${ch}" in
+            ''|$'\r'|$'\n')
+                # read -n 1 strips the line delimiter, so Enter arrives as an
+                # empty value rather than as a literal newline.
+                [[ "${silent}" == true ]] || printf '\n' >&2
+                break
+                ;;
+            $'\x08'|$'\x1f')
+                [[ "${silent}" == true ]] || printf '\n' >&2
+                return 2
+                ;;
+            $'\x7f')
+                if [[ -n "${input}" ]]; then
+                    input="${input%?}"
+                    [[ "${silent}" == true ]] || printf '\b \b' >&2
+                fi
+                ;;
+            *)
+                input+="${ch}"
+                if [[ "${silent}" != true && "${ch}" =~ [[:print:]] ]]; then
+                    printf '%s' "${ch}" >&2
+                fi
+                ;;
+        esac
+    done
+
+    [[ -n "${input}" ]] || input="${default}"
+    [[ "${silent}" == true ]] && printf '\n' >&2
+    _ui_set_value "${outvar}" "${input}"
+    return 0
+}
+
+_ui_validate_password_length() {
+    (( ${#1} >= 8 && ${#1} <= 63 ))
+}
+
+_ui_validate_vpn_creds() {
+    [[ "$1" =~ ^[^:]+:.+$ ]]
+}
+
+_ui_validate_mac_or_blank() {
+    [[ -z "$1" ]] || validate_mac "$1"
+}
+
+# Commit hooks let a re-answered setting update the authoritative value even
+# after the function that first asked it has returned.
+_ui_commit_bool() {
+    local value=false
+    [[ "$1" =~ ^[Yy]$ ]] && value=true
+    printf -v "$2" '%s' "${value}"
+}
+
+_ui_commit_copy() {
+    printf -v "$2" '%s' "$1"
+}
+
+_ui_commit_dns() {
+    case "$1" in
+        "Google (8.8.8.8)")         printf -v DEFAULTS[DNS] '%s' '8.8.8.8' ;;
+        "Cloudflare (1.1.1.1)")     printf -v DEFAULTS[DNS] '%s' '1.1.1.1' ;;
+        "OpenDNS (208.67.222.222)") printf -v DEFAULTS[DNS] '%s' '208.67.222.222' ;;
+        "Local"*)                   printf -v DEFAULTS[DNS] '%s' "192.168.${DEFAULTS[SUBNET]}.1" ;;
+    esac
+}
+
+_ui_commit_proxy_mode() {
+    case "$1" in
+        "Local Transparent Proxy"*) printf -v DEFAULTS[PROXY_MODE] '%s' 'TRANSPARENT_LOCAL' ;;
+        "Upstream Proxy"*)          printf -v DEFAULTS[PROXY_MODE] '%s' 'TRANSPARENT_UPSTREAM' ;;
+        "Remote Forwarding"*)       printf -v DEFAULTS[PROXY_MODE] '%s' 'REMOTE_DNAT' ;;
+    esac
+}
+
+_ui_commit_security() {
+    case "$1" in
+        "Open (no password)")    printf -v DEFAULTS[SECURITY] '%s' 'open' ;;
+        "WPA2-PSK (password)")   printf -v DEFAULTS[SECURITY] '%s' 'wpa2' ;;
+        "WPA3-SAE (WPA3)")       printf -v DEFAULTS[SECURITY] '%s' 'wpa3' ;;
+    esac
+}
+
+_ui_commit_proxy_type() {
+    printf -v DEFAULTS[PROXY_TYPE] '%s' "${1,,}"
+}
+
+_ui_commit_source_interface() {
+    case "$1" in
+        "Detect Best"*|"Scan All"*) ;;
+        *) printf -v DEFAULTS[SOURCE_INTERFACE] '%s' "${1%% *}" ;;
+    esac
+}
+
+# Register a hook to run whenever the answer to the next question changes.
+ui_commit_next() {
+    UI_COMMIT_FN="$1"
+    UI_COMMIT_ARG="${2:-}"
+}
+
+# ui_ask_bool VAR PROMPT TARGET [DEFAULT]
+ui_ask_bool() {
+    local var="$1" prompt="$2" target="$3" default="${4:-N}"
+    ui_commit_next _ui_commit_bool "${target}"
+    ui_ask "${var}" "${prompt}" "${default}"
+}
+
+# Ask the recorded question at index "${1}" again. The previous answer (if
+# any) becomes the default so pressing Enter keeps it unchanged.
+_ui_ask_at() {
+    local idx="$1"
+    local type="${UI_HIST[${idx}_type]}"
+    local prompt="${UI_HIST[${idx}_prompt]}"
+    local var="${UI_HIST[${idx}_var]}"
+    local validator="${UI_HIST[${idx}_validator]:-}"
+    local errmsg="${UI_HIST[${idx}_errmsg]:-}"
+    local commit="${UI_HIST[${idx}_commit]:-}"
+    local commit_arg="${UI_HIST[${idx}_commit_arg]:-}"
+    local previous="${UI_HIST[${idx}_answer]:-}"
+    local default="${previous:-${UI_HIST[${idx}_default]:-}}"
+    local answer="" rc option_index
+
+    # When re-asking, show the stored answer so Enter keeps it unchanged.
+    if [[ -n "${previous}" && "${type}" != select && "${type}" != silent ]]; then
+        prompt+=" [default: ${previous}]"
+    fi
+
+    if [[ "${type}" == select ]]; then
+        local -a options=()
+        IFS=$'\x1e' read -r -a options <<< "${UI_HIST[${idx}_opts]}"
+
+        # Stored answers are option labels; convert back to a menu number.
+        if [[ -n "${default}" ]]; then
+            for option_index in "${!options[@]}"; do
+                if [[ "${options[option_index]}" == "${default}" ]]; then
+                    default="$((option_index + 1))"
+                    break
+                fi
+            done
+        fi
+
+        printf '%s\n' "${prompt}" >&2
+        for option_index in "${!options[@]}"; do
+            printf '[%d] %s\n' "$((option_index + 1))" "${options[option_index]}" >&2
+        done
+
+        local prompt_str="Please select [1-${#options[@]}]"
+        [[ -n "${default}" ]] && prompt_str+=" [default: ${default}]"
+        prompt_str+=": "
+        while true; do
+            _ui_read_prompt "${prompt_str}" "${default}" false answer || return $?
+            local sel="${answer:-${default}}"
+            if [[ "${sel}" =~ ^[0-9]+$ ]] && (( sel >= 1 && sel <= ${#options[@]} )); then
+                answer="${options[$((sel - 1))]}"
+                break
+            fi
+            printf "Invalid choice: '%s'. Please enter a number between 1 and %s\n" \
+                "${sel}" "${#options[@]}" >&2
+        done
+    else
+        local silent=false
+        [[ "${type}" == silent ]] && silent=true
+        while true; do
+            _ui_read_prompt "${prompt}" "${default}" "${silent}" answer || return $?
+            if [[ -z "${validator}" ]] || "${validator}" "${answer}"; then
+                break
+            fi
+            [[ -n "${errmsg}" ]] && printf '%s\n' "${errmsg}" >&2
+        done
+    fi
+
+    UI_HIST[${idx}_answer]="${answer}"
+    _ui_set_value "${var}" "${answer}"
+    if [[ -n "${commit}" ]]; then
+        "${commit}" "${answer}" "${commit_arg}"
+    fi
+    return 0
+}
+
+# Walk backwards from the current question, re-asking each one. If the user
+# presses Ctrl+Backspace again during replay, keep walking further back.
+_ui_go_back() {
+    local current="$1"
+    local back_to=$((current - 1))
+    local i rc went_back
+
+    while (( back_to >= 0 )); do
+        _ui_ask_at "${back_to}"
+        rc=$?
+        if (( rc == 2 )); then
+            ((back_to--))
+            continue
+        fi
+        (( rc == 0 )) || return $rc
+
+        went_back=false
+        for ((i = back_to + 1; i <= current; i++)); do
+            _ui_ask_at "${i}"
+            rc=$?
+            if (( rc == 2 )); then
+                back_to=$((i - 1))
+                went_back=true
+                break
+            fi
+            (( rc == 0 )) || return $rc
+        done
+        if [[ "${went_back}" == false ]]; then
+            UI_BACK_ANSWER="${UI_HIST[${current}_answer]}"
+            return 0
+        fi
+    done
+
+    # Already at the first setting — stay there instead of losing the prompt.
+    while true; do
+        _ui_ask_at "${current}"
+        rc=$?
+        (( rc == 2 )) && continue
+        (( rc == 0 )) || return $rc
+        UI_BACK_ANSWER="${UI_HIST[${current}_answer]}"
+        return 0
+    done
+}
+
+_ui_ask_recorded() {
+    local idx="$1" rc
+    while true; do
+        _ui_ask_at "${idx}" && break
+        rc=$?
+        (( rc == 2 )) || return $rc
+        _ui_go_back "${idx}" || return $rc
+        break
+    done
+}
+
+# ui_ask VAR PROMPT [DEFAULT] [VALIDATOR] [ERROR_MESSAGE] [SILENT]
+ui_ask() {
+    local var="$1" prompt="$2" default="${3:-}" validator="${4:-}"
+    local errmsg="${5:-}" silent="${6:-false}"
+    local idx=${UI_HIST_LEN}
+    local commit="${UI_COMMIT_FN}" commit_arg="${UI_COMMIT_ARG}"
+    UI_COMMIT_FN=""
+    UI_COMMIT_ARG=""
+
+    if [[ "${silent}" == true ]]; then
+        UI_HIST[${idx}_type]=silent
+    else
+        UI_HIST[${idx}_type]=text
+    fi
+    UI_HIST[${idx}_var]="${var}"
+    UI_HIST[${idx}_prompt]="${prompt}"
+    UI_HIST[${idx}_default]="${default}"
+    UI_HIST[${idx}_validator]="${validator}"
+    UI_HIST[${idx}_errmsg]="${errmsg}"
+    UI_HIST[${idx}_commit]="${commit}"
+    UI_HIST[${idx}_commit_arg]="${commit_arg}"
+    UI_HIST_LEN=$((idx + 1))
+
+    _ui_ask_recorded "${idx}"
+}
+
+# ui_ask_select VAR PROMPT [DEFAULT_CHOICE] OPTION...
+ui_ask_select() {
+    local var="$1" prompt="$2" default_choice="${3:-}"
+    shift 3
+    local options=("$@")
+    local idx=${UI_HIST_LEN} joined="" option
+    local commit="${UI_COMMIT_FN}" commit_arg="${UI_COMMIT_ARG}"
+    UI_COMMIT_FN=""
+    UI_COMMIT_ARG=""
+
+    for option in "${options[@]}"; do
+        if [[ -z "${joined}" ]]; then
+            joined="${option}"
+        else
+            joined+=$'\x1e'"${option}"
+        fi
+    done
+
+    UI_HIST[${idx}_type]=select
+    UI_HIST[${idx}_var]="${var}"
+    UI_HIST[${idx}_prompt]="${prompt}"
+    UI_HIST[${idx}_default]="${default_choice}"
+    UI_HIST[${idx}_opts]="${joined}"
+    UI_HIST[${idx}_commit]="${commit}"
+    UI_HIST[${idx}_commit_arg]="${commit_arg}"
+    UI_HIST_LEN=$((idx + 1))
+
+    _ui_ask_recorded "${idx}"
+}
+
+# select_from_list VAR PROMPT [DEFAULT_CHOICE] OPTION...
+select_from_list() {
+    local var="$1" prompt="$2" default_choice=""
+    shift 2
+
+    if [[ "${1:-}" =~ ^[0-9]+$ ]]; then
         default_choice="$1"
         shift
     fi
 
     local options=("$@")
-    local choice
-
     if [[ ${#options[@]} -eq 0 ]]; then
         error "No options provided to select from"
     fi
 
     if [[ ${#options[@]} -eq 1 && -z "${default_choice}" ]]; then
-        default_choice="1"
+        _ui_set_value "${var}" "${options[0]}"
+        if [[ -n "${UI_COMMIT_FN}" ]]; then
+            "${UI_COMMIT_FN}" "${options[0]}" "${UI_COMMIT_ARG}"
+        fi
+        UI_COMMIT_FN=""
+        UI_COMMIT_ARG=""
+        return 0
     fi
 
-    echo "${prompt}" >&2
-    for option_index in "${!options[@]}"; do
-        echo "[$((option_index+1))] ${options[option_index]}" >&2
-    done
-
-    local prompt_str="Please select [1-${#options[@]}]"
-    if [[ -n "${default_choice}" ]]; then
-        prompt_str+=" [default: ${default_choice}]"
-    fi
-    prompt_str+=": "
-
-    while true; do
-        read -rp "${prompt_str}" choice
-
-        if [[ -z "${choice}" && -n "${default_choice}" ]]; then
-            choice="${default_choice}"
-        fi
-
-        if [[ "${choice}" =~ ^[0-9]+$ ]] && ((choice >= 1 && choice <= ${#options[@]})); then
-            echo "${options[$((choice-1))]}"
-            return
-        fi
-
-        echo "Invalid choice: '${choice}'. Please enter a number between 1 and ${#options[@]}" >&2
-    done
+    ui_ask_select "${var}" "${prompt}" "${default_choice}" "${options[@]}"
 }
 
 show_status() {
@@ -95,6 +390,8 @@ Usage: sudo $0 [OPTIONS]
 
 Basic Options:
   --int, --interactive          Start in interactive mode (default: auto-detect)
+                                 Press Ctrl+Backspace at a prompt to return to
+                                 the previous setting.
   --config FILE                 Load configuration from file
   --save NAME                   Save current configuration to file with specified name
   --help, -h                    Show this help message

@@ -12,7 +12,7 @@ configure_interface() {
             log "Interface ${DEFAULTS[INTERFACE]} has no wireless capability — enabling Ethernet AP mode automatically."
         fi
     elif [[ "${INTERACTIVE_MODE}" == true && -z "${ARG[ETHERNET_MODE]}" ]]; then
-        read -r -p "Use ethernet AP mode? (y/N): " eth_mode_input
+        ui_ask_bool eth_mode_input "Use ethernet AP mode? (y/N): " DEFAULTS[ETHERNET_MODE] N
         if [[ "${eth_mode_input}" =~ ^[Yy]$ ]]; then
             DEFAULTS[ETHERNET_MODE]=true
             log "Ethernet AP mode enabled."
@@ -34,7 +34,7 @@ _configure_wireless_interface() {
 
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[INTERFACE]}" ]]; then
-            DEFAULTS[INTERFACE]=$(select_from_list "Select wireless interface:" "${interfaces[@]}")
+            select_from_list DEFAULTS[INTERFACE] "Select wireless interface:" "${interfaces[@]}"
             log "Selected interface: ${DEFAULTS[INTERFACE]}"
         else
             log "Using specified interface: ${DEFAULTS[INTERFACE]}"
@@ -75,7 +75,7 @@ _configure_ethernet_interface() {
 
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[INTERFACE]}" ]]; then
-            DEFAULTS[INTERFACE]=$(select_from_list "Select ethernet interface (facing downstream router or directly connected PC):" "${interfaces[@]}")
+            select_from_list DEFAULTS[INTERFACE] "Select ethernet interface (facing downstream router or directly connected PC):" "${interfaces[@]}"
             log "Selected interface: ${DEFAULTS[INTERFACE]}"
         else
             log "Using specified interface: ${DEFAULTS[INTERFACE]}"
@@ -119,7 +119,9 @@ configure_mac_in_interactive() {
     [[ "${DEFAULTS[ETHERNET_MODE]}" == false ]] || return 0
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[MAC]}" && "${DEFAULTS[CLONE]}" != true ]]; then
-            read -r -p "Custom MAC address for AP (leave blank for default): " user_mac
+            ui_commit_next _ui_commit_copy DEFAULTS[MAC]
+            ui_ask user_mac "Custom MAC address for AP (leave blank for default): " "${DEFAULTS[MAC]}" \
+                _ui_validate_mac_or_blank "Invalid MAC address format (expected XX:XX:XX:XX:XX:XX)"
             if [[ -n "${user_mac}" ]]; then
                 if validate_mac "${user_mac}"; then
                     DEFAULTS[MAC]="${user_mac}"
@@ -138,7 +140,7 @@ configure_clone(){
 
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[CLONE]}" ]]; then
-            read -r -p "Enable interface cloning? (y/N): " enable_clone
+            ui_ask_bool enable_clone "Enable interface cloning? (y/N): " DEFAULTS[CLONE] N
             if [[ "${enable_clone}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[CLONE]=true
                 log "Interface cloning enabled."
@@ -164,7 +166,7 @@ configure_clone(){
     fi
 
     if [[ "${INTERACTIVE_MODE}" == true ]]; then
-        read -r -p "Run a live scan (SSID, channel, security, signal) to help pick a target? (y/N): " live_answer
+        ui_ask live_answer "Run a live scan (SSID, channel, security, signal) to help pick a target? (y/N): " "N"
         if [[ "${live_answer}" =~ ^[Yy]$ ]] && configure_clone_live_scan; then
             return 0
         fi

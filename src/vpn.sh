@@ -7,7 +7,7 @@ configure_vpn() {
 
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[VPN_ROUTING]}" ]]; then
-            read -r -p "Enable VPN routing (y/N): " enable_vpn
+            ui_ask_bool enable_vpn "Enable VPN routing (y/N): " DEFAULTS[VPN_ROUTING] N
             if [[ "${enable_vpn}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[VPN_ROUTING]=true
             else
@@ -18,7 +18,8 @@ configure_vpn() {
         if [[ "${DEFAULTS[VPN_ROUTING]}" == true && -z "${vpn_config}" && -z "${vpn_interface}" ]]; then
             echo "VPN Configuration Mode:"
             local modes=("Select existing VPN interface" "Provide VPN config file (.ovpn or .conf)")
-            local choice=$(select_from_list "Choose an option:" "${modes[@]}")
+            local choice
+            select_from_list choice "Choose an option:" "${modes[@]}"
 
             if [[ "${choice}" == "${modes[0]}" ]]; then
                 local interfaces
@@ -26,13 +27,15 @@ configure_vpn() {
                 if [[ ${#interfaces[@]} -eq 0 ]]; then
                     warn "No existing VPN interfaces found. Switching to config file mode."
                 else
-                    vpn_interface=$(select_from_list "Select VPN interface:" "${interfaces[@]}")
+                    ui_commit_next _ui_commit_copy DEFAULTS[VPN_INTERFACE]
+                    select_from_list vpn_interface "Select VPN interface:" "${interfaces[@]}"
                     DEFAULTS[VPN_INTERFACE]="${vpn_interface}"
                 fi
             fi
 
             if [[ -z "${vpn_interface}" ]]; then
-                read -r -p "Path to VPN config (.ovpn or .conf): " vpn_config
+                ui_commit_next _ui_commit_copy DEFAULTS[VPN_CONFIG]
+                ui_ask vpn_config "Path to VPN config (.ovpn or .conf): " "${vpn_config}"
                 DEFAULTS[VPN_CONFIG]="${vpn_config}"
             fi
         fi
@@ -82,9 +85,9 @@ configure_vpn() {
                         DEFAULTS[VPN_ROUTING]=false
                         return 1
                     fi
-                    while [[ -z "$vpn_creds" || ! "$vpn_creds" =~ ^[^:]+:[^:]+$ ]]; do
-                        read -r -p "OpenVPN credentials [format: username:password]: " vpn_creds
-                    done
+                    ui_commit_next _ui_commit_copy DEFAULTS[VPN_CREDS]
+                    ui_ask vpn_creds "OpenVPN credentials [format: username:password]: " "${vpn_creds}" \
+                        _ui_validate_vpn_creds "Expected format: username:password"
                 fi
 
                 local vpn_user="${vpn_creds%%:*}"
@@ -191,7 +194,7 @@ configure_vpn() {
         # In non-interactive mode with multiple interfaces, abort to avoid silent misrouting.
         if [[ ${#interfaces[@]} -gt 1 ]]; then
             if [[ "${INTERACTIVE_MODE}" == true ]]; then
-                vpn_interface=$(select_from_list "Multiple VPN interfaces found. Select one:" "${interfaces[@]}")
+                select_from_list vpn_interface "Multiple VPN interfaces found. Select one:" "${interfaces[@]}"
             else
                 warn "Multiple VPN interfaces found (${interfaces[*]}). Specify one with --vpn-interface. Skipping VPN feature."
                 DEFAULTS[VPN_ROUTING]=false

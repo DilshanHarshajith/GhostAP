@@ -9,10 +9,11 @@ configure_packet_capture() {
 
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[PACKET_CAPTURE]}" ]]; then
-            read -r -p "Enable packet capture? (y/N): " enable_capture
+            ui_ask_bool enable_capture "Enable packet capture? (y/N): " DEFAULTS[PACKET_CAPTURE] N
             if [[ "${enable_capture}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[PACKET_CAPTURE]=true
-                read -r -p "Capture file(Default: ${DEFAULTS[CAPTURE_FILE]}): " capture_file
+                ui_commit_next _ui_commit_copy DEFAULTS[CAPTURE_FILE]
+                ui_ask capture_file "Capture file(Default: ${DEFAULTS[CAPTURE_FILE]}): " "${DEFAULTS[CAPTURE_FILE]}"
                 [[ -n "${capture_file}" ]] && DEFAULTS[CAPTURE_FILE]="${capture_file}"
                 log "Capture file set to: ${DEFAULTS[CAPTURE_FILE]}"
                 log "Packet Capture Enabled."

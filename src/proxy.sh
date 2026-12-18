@@ -14,7 +14,7 @@ configure_proxy() {
 
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[PROXY_ENABLED]}" ]]; then
-            read -r -p "Enable proxy routing? (y/N): " enable_proxy
+            ui_ask_bool enable_proxy "Enable proxy routing? (y/N): " DEFAULTS[PROXY_ENABLED] N
             if [[ "${enable_proxy}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[PROXY_ENABLED]=true
             elif [[ "${enable_proxy}" =~ ^[Nn]$ ]]; then
@@ -29,10 +29,11 @@ configure_proxy() {
     if [[ ${INTERACTIVE_MODE} == true && -z "${ARG[PROXY_MODE]}" ]]; then
         echo "Select Proxy Mode:"
         local mode_choice
-        mode_choice=$(select_from_list "Proxy Mode:" \
+        ui_commit_next _ui_commit_proxy_mode
+        select_from_list mode_choice "Proxy Mode:" \
             "Local Transparent Proxy (Intercept traffic on this AP)" \
             "Upstream Proxy (Forward to external HTTP/SOCKS proxy via redsocks)" \
-            "Remote Forwarding (Simple DNAT to external IP:Port)")
+            "Remote Forwarding (Simple DNAT to external IP:Port)"
         
         case "${mode_choice}" in
             "Local Transparent Proxy"*) proxy_mode="TRANSPARENT_LOCAL" ;;
@@ -62,22 +63,17 @@ configure_proxy() {
             if [[ "${INTERACTIVE_MODE}" != true ]]; then
                 error "Proxy host required for ${proxy_mode} (use --proxy-host)"
             fi
-            while true; do
-                read -r -p "Proxy/Remote Host IP: " user_input
-                proxy_host="${user_input:-"${DEFAULTS[PROXY_HOST]}"}"
-                if [[ -n "${proxy_host}" ]]; then break; fi # Validate IP?
-            done
+            ui_commit_next _ui_commit_copy DEFAULTS[PROXY_HOST]
+            ui_ask proxy_host "Proxy/Remote Host IP: " "${proxy_host}"
             DEFAULTS[PROXY_HOST]="${proxy_host}"
         fi
     fi
 
     if [[ -z "${ARG[PROXY_PORT]}" ]]; then
         if [[ ${INTERACTIVE_MODE} == true ]]; then
-            while true; do
-                read -r -p "Proxy/Remote Port (default 8080): " user_input
-                proxy_port="${user_input:-"${DEFAULTS[PROXY_PORT]:-8080}"}"
-                if validate_port "${proxy_port}"; then break; fi
-            done
+            ui_commit_next _ui_commit_copy DEFAULTS[PROXY_PORT]
+            ui_ask proxy_port "Proxy/Remote Port (default 8080): " "${DEFAULTS[PROXY_PORT]:-8080}" \
+                validate_port "Invalid port. Please enter a value between 1 and 65535."
         else
             proxy_port="${DEFAULTS[PROXY_PORT]:-8080}"
         fi
@@ -87,15 +83,16 @@ configure_proxy() {
     if [[ "${proxy_mode}" == "TRANSPARENT_UPSTREAM" || "${proxy_mode}" == "TRANSPARENT_LOCAL" || "${proxy_mode}" == "REMOTE_DNAT" ]]; then
          if [[ -z "${ARG[PROXY_USER]}" ]]; then
              if [[ ${INTERACTIVE_MODE} == true ]]; then
-                read -r -p "Proxy Username (optional): " user_input
+                ui_commit_next _ui_commit_copy DEFAULTS[PROXY_USER]
+                ui_ask user_input "Proxy Username (optional): " "${DEFAULTS[PROXY_USER]}"
                 DEFAULTS[PROXY_USER]="${user_input:-"${DEFAULTS[PROXY_USER]}"}"
              fi
          fi
 
          if [[ -n "${DEFAULTS[PROXY_USER]}" && -z "${ARG[PROXY_PASS]}" ]]; then
              if [[ ${INTERACTIVE_MODE} == true ]]; then
-                read -s -r -p "Proxy Password: " user_input
-                echo
+                ui_commit_next _ui_commit_copy DEFAULTS[PROXY_PASS]
+                ui_ask user_input "Proxy Password: " "${DEFAULTS[PROXY_PASS]}" "" "" true
                 DEFAULTS[PROXY_PASS]="${user_input:-"${DEFAULTS[PROXY_PASS]}"}"
              fi
          fi
@@ -104,7 +101,8 @@ configure_proxy() {
     if [[ "${proxy_mode}" == "TRANSPARENT_UPSTREAM" && ${INTERACTIVE_MODE} == true ]]; then
          if [[ -z "${ARG[PROXY_TYPE]}" ]]; then
              local type_choice
-             type_choice=$(select_from_list "Upstream Proxy Type:" "HTTP" "SOCKS4" "SOCKS5")
+             ui_commit_next _ui_commit_proxy_type
+             select_from_list type_choice "Upstream Proxy Type:" "HTTP" "SOCKS4" "SOCKS5"
              DEFAULTS[PROXY_TYPE]="${type_choice,,}"
          fi
     fi
