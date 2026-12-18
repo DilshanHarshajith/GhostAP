@@ -155,11 +155,9 @@ _ui_ask_at() {
     local default="${previous:-${UI_HIST[${idx}_default]:-}}"
     local answer="" rc option_index changed=false
 
-    # When re-asking (or replaying a changed answer), show the default so
-    # Enter visibly keeps it unchanged.
-    if [[ ( -n "${previous}" || "${UI_HIST[${idx}_show_default]:-}" == true ) \
-          && "${type}" != select && "${type}" != silent ]]; then
-        prompt+=" [default: ${default}]"
+    # When re-asking, show the stored answer so Enter keeps it unchanged.
+    if [[ -n "${previous}" && "${type}" != select && "${type}" != silent ]]; then
+        prompt+=" [default: ${previous}]"
     fi
 
     if [[ "${type}" == select ]]; then
@@ -234,7 +232,7 @@ _ui_ask_at() {
         # an old answer would be picked up as the default for a new question.
         local old_len=${UI_HIST_LEN} hidx key
         for ((hidx = stage_start; hidx < old_len; hidx++)); do
-            for key in type var prompt default validator errmsg commit commit_arg stage opts answer show_default; do
+            for key in type var prompt default validator errmsg commit commit_arg stage opts answer; do
                 unset "UI_HIST[${hidx}_${key}]"
             done
         done
@@ -315,20 +313,34 @@ ui_ask() {
     UI_COMMIT_FN=""
     UI_COMMIT_ARG=""
 
-    # A back-navigated answer that changed a branch is pre-filled when its
-    # stage is replayed, regardless of the literal default at the call site.
+    local type=text
+    [[ "${silent}" == true ]] && type=silent
+
+    # The changed question that triggered this restart is already answered.
+    # Re-record it without prompting, otherwise the user sees it twice.
     if [[ ${UI_RESTART_IDX} -eq ${idx} ]]; then
-        default="${UI_RESTART_ANSWER}"
+        local answer="${UI_RESTART_ANSWER}"
         UI_RESTART_IDX=-1
         UI_RESTART_ANSWER=""
-        UI_HIST[${idx}_show_default]=true
+        UI_HIST[${idx}_type]="${type}"
+        UI_HIST[${idx}_var]="${var}"
+        UI_HIST[${idx}_prompt]="${prompt}"
+        UI_HIST[${idx}_default]="${answer}"
+        UI_HIST[${idx}_validator]="${validator}"
+        UI_HIST[${idx}_errmsg]="${errmsg}"
+        UI_HIST[${idx}_commit]="${commit}"
+        UI_HIST[${idx}_commit_arg]="${commit_arg}"
+        UI_HIST[${idx}_stage]="${UI_STAGE}"
+        UI_HIST[${idx}_answer]="${answer}"
+        UI_HIST_LEN=$((idx + 1))
+        _ui_set_value "${var}" "${answer}"
+        if [[ -n "${commit}" ]]; then
+            "${commit}" "${answer}" "${commit_arg}"
+        fi
+        return 0
     fi
 
-    if [[ "${silent}" == true ]]; then
-        UI_HIST[${idx}_type]=silent
-    else
-        UI_HIST[${idx}_type]=text
-    fi
+    UI_HIST[${idx}_type]="${type}"
     UI_HIST[${idx}_var]="${var}"
     UI_HIST[${idx}_prompt]="${prompt}"
     UI_HIST[${idx}_default]="${default}"
@@ -353,13 +365,6 @@ ui_ask_select() {
     UI_COMMIT_FN=""
     UI_COMMIT_ARG=""
 
-    if [[ ${UI_RESTART_IDX} -eq ${idx} ]]; then
-        default_choice="${UI_RESTART_ANSWER}"
-        UI_RESTART_IDX=-1
-        UI_RESTART_ANSWER=""
-        UI_HIST[${idx}_show_default]=true
-    fi
-
     for option in "${options[@]}"; do
         if [[ -z "${joined}" ]]; then
             joined="${option}"
@@ -367,6 +372,29 @@ ui_ask_select() {
             joined+=$'\x1e'"${option}"
         fi
     done
+
+    # Like ui_ask(), re-record the changed question instead of asking it twice.
+
+    if [[ ${UI_RESTART_IDX} -eq ${idx} ]]; then
+        local answer="${UI_RESTART_ANSWER}"
+        UI_RESTART_IDX=-1
+        UI_RESTART_ANSWER=""
+        UI_HIST[${idx}_type]=select
+        UI_HIST[${idx}_var]="${var}"
+        UI_HIST[${idx}_prompt]="${prompt}"
+        UI_HIST[${idx}_default]="${default_choice}"
+        UI_HIST[${idx}_opts]="${joined}"
+        UI_HIST[${idx}_commit]="${commit}"
+        UI_HIST[${idx}_commit_arg]="${commit_arg}"
+        UI_HIST[${idx}_stage]="${UI_STAGE}"
+        UI_HIST[${idx}_answer]="${answer}"
+        UI_HIST_LEN=$((idx + 1))
+        _ui_set_value "${var}" "${answer}"
+        if [[ -n "${commit}" ]]; then
+            "${commit}" "${answer}" "${commit_arg}"
+        fi
+        return 0
+    fi
 
     UI_HIST[${idx}_type]=select
     UI_HIST[${idx}_var]="${var}"
