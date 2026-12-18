@@ -22,14 +22,14 @@ configure_hostapd() {
         if [[ "${DEFAULTS[CLONE]}" != "true" ]]; then
             if [[ -z "${ARG[SSID]}" ]]; then
                 ui_commit_next _ui_commit_copy DEFAULTS[SSID]
-                ui_ask user_input "SSID [${ssid}]: " "${ssid}"
+                ui_ask user_input "SSID [${ssid}]: " "${ssid}" || return $?
                 ssid="${user_input:-${ssid}}"
             fi
 
             if [[ -z "${ARG[CHANNEL]}" ]]; then
                 ui_commit_next _ui_commit_copy DEFAULTS[CHANNEL]
                 ui_ask channel "Channel [${channel}]: " "${channel}" validate_channel \
-                    "Invalid channel. 2.4GHz: 1-14 | 5GHz: 36/40/44/48/52/56/60/64/100-144/149-165"
+                    "Invalid channel. 2.4GHz: 1-14 | 5GHz: 36/40/44/48/52/56/60/64/100-144/149-165" || return $?
             fi
 
             if [[ -z "${ARG[SECURITY]}" ]]; then
@@ -39,7 +39,7 @@ configure_hostapd() {
                     ["WPA3-SAE (WPA3)"]="wpa3"
                 )
                 ui_commit_next _ui_commit_security
-                select_from_list sec_choice "Security type:" 1 "Open (no password)" "WPA2-PSK (password)" "WPA3-SAE (WPA3)"
+                select_from_list sec_choice "Security type:" 1 "Open (no password)" "WPA2-PSK (password)" "WPA3-SAE (WPA3)" || return $?
                 security="${SECURITY_MAP[${sec_choice}]}"
             fi
         fi
@@ -48,8 +48,8 @@ configure_hostapd() {
         # network still needs a real password — it just can't come from the scan.
         if [[ -z "${ARG[PASSWORD]}" && "${security}" != "open" && -z "${password}" ]]; then
             ui_commit_next _ui_commit_copy DEFAULTS[PASSWORD]
-            ui_ask password "Password for '${ssid}' (8-63 characters): " "" \
-                _ui_validate_password_length "Password must be 8-63 characters long" true
+            ui_ask password "Password for '${ssid}' (8-63 characters): " "${password}" \
+                _ui_validate_password_length "Password must be 8-63 characters long" true || return $?
         fi
 
         DEFAULTS[SECURITY]="${security}"

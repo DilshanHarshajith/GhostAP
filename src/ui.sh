@@ -12,6 +12,14 @@ declare -g UI_BACK_ANSWER=""
 declare -g UI_COMMIT_FN=""
 declare -g UI_COMMIT_ARG=""
 
+# Set by main() before each configuration stage so a question knows which
+# stage owns it. If walking back changes an answer, we restart that stage
+# with this question's new answer pre-filled instead of replaying old branches.
+declare -g UI_STAGE=""
+declare -g UI_RESTART_STAGE=""
+declare -g -i UI_RESTART_IDX=-1
+declare -g UI_RESTART_ANSWER=""
+
 _ui_set_value() {
     printf -v "$1" '%s' "$2"
 }
@@ -135,7 +143,7 @@ ui_ask_bool() {
 # Ask the recorded question at index "${1}" again. The previous answer (if
 # any) becomes the default so pressing Enter keeps it unchanged.
 _ui_ask_at() {
-    local idx="$1"
+    local idx="$1" replay="${2:-false}"
     local type="${UI_HIST[${idx}_type]}"
     local prompt="${UI_HIST[${idx}_prompt]}"
     local var="${UI_HIST[${idx}_var]}"
@@ -145,11 +153,13 @@ _ui_ask_at() {
     local commit_arg="${UI_HIST[${idx}_commit_arg]:-}"
     local previous="${UI_HIST[${idx}_answer]:-}"
     local default="${previous:-${UI_HIST[${idx}_default]:-}}"
-    local answer="" rc option_index
+    local answer="" rc option_index changed=false
 
-    # When re-asking, show the stored answer so Enter keeps it unchanged.
-    if [[ -n "${previous}" && "${type}" != select && "${type}" != silent ]]; then
-        prompt+=" [default: ${previous}]"
+    # When re-asking (or replaying a changed answer), show the default so
+    # Enter visibly keeps it unchanged.
+    if [[ ( -n "${previous}" || "${UI_HIST[${idx}_show_default]:-}" == true ) \
+          && "${type}" != select && "${type}" != silent ]]; then
+        prompt+=" [default: ${default}]"
     fi
 
     if [[ "${type}" == select ]]; then
@@ -196,10 +206,40 @@ _ui_ask_at() {
         done
     fi
 
+    [[ "${replay}" == true && "${answer}" != "${previous}" ]] && changed=true
     UI_HIST[${idx}_answer]="${answer}"
     _ui_set_value "${var}" "${answer}"
     if [[ -n "${commit}" ]]; then
         "${commit}" "${answer}" "${commit_arg}"
+    fi
+
+    if [[ "${changed}" == true ]]; then
+        # Changing an answer while walking back can invalidate every branch
+        # after it (e.g. switching to Ethernet mode must not keep asking SSID
+        # and channel). Restart from the stage that owns this question.
+        local stage="${UI_HIST[${idx}_stage]:-}" stage_start="${idx}" k
+        if [[ -n "${stage}" ]]; then
+            for ((k = idx - 1; k >= 0; k--)); do
+                [[ "${UI_HIST[${k}_stage]:-}" == "${stage}" ]] || break
+                stage_start="${k}"
+            done
+        else
+            stage_start=0
+        fi
+        UI_RESTART_STAGE="${stage}"
+        UI_RESTART_IDX="${idx}"
+        UI_RESTART_ANSWER="${answer}"
+
+        # Drop the stale questions/answers from this stage onward; otherwise
+        # an old answer would be picked up as the default for a new question.
+        local old_len=${UI_HIST_LEN} hidx key
+        for ((hidx = stage_start; hidx < old_len; hidx++)); do
+            for key in type var prompt default validator errmsg commit commit_arg stage opts answer show_default; do
+                unset "UI_HIST[${hidx}_${key}]"
+            done
+        done
+        UI_HIST_LEN="${stage_start}"
+        return 3
     fi
     return 0
 }
@@ -212,23 +252,25 @@ _ui_go_back() {
     local i rc went_back
 
     while (( back_to >= 0 )); do
-        _ui_ask_at "${back_to}"
+        _ui_ask_at "${back_to}" true
         rc=$?
         if (( rc == 2 )); then
             ((back_to--))
             continue
         fi
+        (( rc == 3 )) && return 3
         (( rc == 0 )) || return $rc
 
         went_back=false
         for ((i = back_to + 1; i <= current; i++)); do
-            _ui_ask_at "${i}"
+            _ui_ask_at "${i}" true
             rc=$?
             if (( rc == 2 )); then
                 back_to=$((i - 1))
                 went_back=true
                 break
             fi
+            (( rc == 3 )) && return 3
             (( rc == 0 )) || return $rc
         done
         if [[ "${went_back}" == false ]]; then
@@ -239,8 +281,9 @@ _ui_go_back() {
 
     # Already at the first setting — stay there instead of losing the prompt.
     while true; do
-        _ui_ask_at "${current}"
+        _ui_ask_at "${current}" true
         rc=$?
+        (( rc == 3 )) && return 3
         (( rc == 2 )) && continue
         (( rc == 0 )) || return $rc
         UI_BACK_ANSWER="${UI_HIST[${current}_answer]}"
@@ -251,22 +294,35 @@ _ui_go_back() {
 _ui_ask_recorded() {
     local idx="$1" rc
     while true; do
-        _ui_ask_at "${idx}" && break
+        _ui_ask_at "${idx}" false && break
         rc=$?
+        (( rc == 3 )) && return 3
         (( rc == 2 )) || return $rc
-        _ui_go_back "${idx}" || return $rc
+        _ui_go_back "${idx}"
+        rc=$?
+        (( rc != 0 )) && return $rc
         break
     done
 }
 
 # ui_ask VAR PROMPT [DEFAULT] [VALIDATOR] [ERROR_MESSAGE] [SILENT]
 ui_ask() {
+    [[ -n "${UI_RESTART_STAGE}" ]] && return 3
     local var="$1" prompt="$2" default="${3:-}" validator="${4:-}"
     local errmsg="${5:-}" silent="${6:-false}"
     local idx=${UI_HIST_LEN}
     local commit="${UI_COMMIT_FN}" commit_arg="${UI_COMMIT_ARG}"
     UI_COMMIT_FN=""
     UI_COMMIT_ARG=""
+
+    # A back-navigated answer that changed a branch is pre-filled when its
+    # stage is replayed, regardless of the literal default at the call site.
+    if [[ ${UI_RESTART_IDX} -eq ${idx} ]]; then
+        default="${UI_RESTART_ANSWER}"
+        UI_RESTART_IDX=-1
+        UI_RESTART_ANSWER=""
+        UI_HIST[${idx}_show_default]=true
+    fi
 
     if [[ "${silent}" == true ]]; then
         UI_HIST[${idx}_type]=silent
@@ -280,6 +336,7 @@ ui_ask() {
     UI_HIST[${idx}_errmsg]="${errmsg}"
     UI_HIST[${idx}_commit]="${commit}"
     UI_HIST[${idx}_commit_arg]="${commit_arg}"
+    UI_HIST[${idx}_stage]="${UI_STAGE}"
     UI_HIST_LEN=$((idx + 1))
 
     _ui_ask_recorded "${idx}"
@@ -287,6 +344,7 @@ ui_ask() {
 
 # ui_ask_select VAR PROMPT [DEFAULT_CHOICE] OPTION...
 ui_ask_select() {
+    [[ -n "${UI_RESTART_STAGE}" ]] && return 3
     local var="$1" prompt="$2" default_choice="${3:-}"
     shift 3
     local options=("$@")
@@ -294,6 +352,13 @@ ui_ask_select() {
     local commit="${UI_COMMIT_FN}" commit_arg="${UI_COMMIT_ARG}"
     UI_COMMIT_FN=""
     UI_COMMIT_ARG=""
+
+    if [[ ${UI_RESTART_IDX} -eq ${idx} ]]; then
+        default_choice="${UI_RESTART_ANSWER}"
+        UI_RESTART_IDX=-1
+        UI_RESTART_ANSWER=""
+        UI_HIST[${idx}_show_default]=true
+    fi
 
     for option in "${options[@]}"; do
         if [[ -z "${joined}" ]]; then
@@ -310,6 +375,7 @@ ui_ask_select() {
     UI_HIST[${idx}_opts]="${joined}"
     UI_HIST[${idx}_commit]="${commit}"
     UI_HIST[${idx}_commit_arg]="${commit_arg}"
+    UI_HIST[${idx}_stage]="${UI_STAGE}"
     UI_HIST_LEN=$((idx + 1))
 
     _ui_ask_recorded "${idx}"
@@ -317,6 +383,7 @@ ui_ask_select() {
 
 # select_from_list VAR PROMPT [DEFAULT_CHOICE] OPTION...
 select_from_list() {
+    [[ -n "${UI_RESTART_STAGE}" ]] && return 3
     local var="$1" prompt="$2" default_choice=""
     shift 2
 
@@ -337,6 +404,9 @@ select_from_list() {
         fi
         UI_COMMIT_FN=""
         UI_COMMIT_ARG=""
+        # No prompt was recorded, so there is no replay default to consume.
+        UI_RESTART_IDX=-1
+        UI_RESTART_ANSWER=""
         return 0
     fi
 

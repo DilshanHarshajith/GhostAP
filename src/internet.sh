@@ -5,7 +5,7 @@ configure_internet_sharing() {
 
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[INTERNET_SHARING]}" ]]; then
-            ui_ask_bool enable_sharing "Enable internet sharing? (y/N): " DEFAULTS[INTERNET_SHARING] N
+            ui_ask_bool enable_sharing "Enable internet sharing? (y/N): " DEFAULTS[INTERNET_SHARING] N || return $?
             if [[ "${enable_sharing}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[INTERNET_SHARING]=true
             elif [[ "${enable_sharing}" =~ ^[Nn]$ ]]; then
@@ -37,7 +37,7 @@ configure_internet_sharing() {
             select_from_list choice "Source interface for internet:" \
                 "${all_ifaces[@]}" \
                 "Detect Best (auto-select fastest)" \
-                "Scan All (list internet-connected, ordered by speed)"
+                "Scan All (list internet-connected, ordered by speed)" || return $?
 
             case "${choice}" in
 
@@ -65,7 +65,7 @@ configure_internet_sharing() {
                     fi
                     local ranked_choice
                     ui_commit_next _ui_commit_source_interface
-                    select_from_list ranked_choice "Select internet interface (fastest first):" "${ranked[@]}"
+                    select_from_list ranked_choice "Select internet interface (fastest first):" "${ranked[@]}" || return $?
                     # Strip the "(Xms)" annotation before storing
                     DEFAULTS[SOURCE_INTERFACE]=$(awk '{print $1}' <<< "${ranked_choice}")
                     ;;

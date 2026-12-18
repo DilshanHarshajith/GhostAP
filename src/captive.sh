@@ -400,7 +400,7 @@ _captive_validate_template() {
 configure_captive_portal() {
     if [[ "${INTERACTIVE_MODE}" == true ]]; then
         if [[ -z "${ARG[CAPTIVE_PORTAL]}" ]]; then
-            ui_ask_bool enable_captive "Enable captive portal? (y/N): " DEFAULTS[CAPTIVE_PORTAL] N
+            ui_ask_bool enable_captive "Enable captive portal? (y/N): " DEFAULTS[CAPTIVE_PORTAL] N || return $?
             if [[ "${enable_captive}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[CAPTIVE_PORTAL]=true
             elif [[ "${enable_captive}" =~ ^[Nn]$ ]]; then
@@ -423,13 +423,13 @@ configure_captive_portal() {
         if [[ -z "${ARG[CAPTIVE_PORT]}" ]]; then
             ui_commit_next _ui_commit_copy DEFAULTS[CAPTIVE_PORT]
             ui_ask user_input "Captive portal port [${DEFAULTS[CAPTIVE_PORT]}]: " "${DEFAULTS[CAPTIVE_PORT]}" \
-                validate_port "Invalid port. Please enter a value between 1 and 65535."
+                validate_port "Invalid port. Please enter a value between 1 and 65535." || return $?
             DEFAULTS[CAPTIVE_PORT]="${user_input:-${DEFAULTS[CAPTIVE_PORT]}}"
         fi
 
         if [[ -z "${ARG[CAPTIVE_TEMPLATE]}" ]]; then
             ui_commit_next _ui_commit_copy DEFAULTS[CAPTIVE_TEMPLATE]
-            ui_ask user_input "Path to custom HTML template (leave empty for built-in): " "${DEFAULTS[CAPTIVE_TEMPLATE]}"
+            ui_ask user_input "Path to custom HTML template (leave empty for built-in): " "${DEFAULTS[CAPTIVE_TEMPLATE]}" || return $?
             if [[ -n "${user_input}" ]]; then
                 DEFAULTS[CAPTIVE_TEMPLATE]="${user_input}"
                 ARG[CAPTIVE_TEMPLATE]=1

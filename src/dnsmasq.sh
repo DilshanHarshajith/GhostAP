@@ -18,7 +18,7 @@ configure_dhcp() {
                 "Cloudflare (1.1.1.1)" \
                 "OpenDNS (208.67.222.222)" \
                 "Local (192.168.${subnet_oct}.1)" \
-                "Custom"
+                "Custom" || return $?
             
             case "${dns_choice}" in
                 "Google (8.8.8.8)") dns="8.8.8.8" ;;
@@ -27,7 +27,7 @@ configure_dhcp() {
                 "Local (192.168.${subnet_oct}.1)") dns="192.168.${subnet_oct}.1" ;;
                 "Custom") 
                     ui_commit_next _ui_commit_copy DEFAULTS[DNS]
-                    ui_ask dns "DNS IP: " "${dns}" validate_ip "Invalid IP address"
+                    ui_ask dns "DNS IP: " "${dns}" validate_ip "Invalid IP address" || return $?
                     ;;
             esac
         fi
@@ -35,7 +35,7 @@ configure_dhcp() {
         if [[ -z "${ARG[SUBNET]}" ]]; then
             ui_commit_next _ui_commit_copy DEFAULTS[SUBNET]
             ui_ask subnet_oct "Subnet (third octet) [${DEFAULTS[SUBNET]}]: " "${DEFAULTS[SUBNET]}" \
-                validate_subnet_octet "Invalid subnet octet. Please enter 0-255"
+                validate_subnet_octet "Invalid subnet octet. Please enter 0-255" || return $?
         fi
         
         if [[ -z "${ARG[SUBNET]}" ]]; then
@@ -90,9 +90,10 @@ _valid_spoof_domain() {
 }
 
 configure_dns_spoof() {
+    local rc
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[DNS_SPOOFING]}" ]]; then
-            ui_ask_bool enable_dns_spoofing "Enable DNS spoofing? (y/N): " DEFAULTS[DNS_SPOOFING] N
+            ui_ask_bool enable_dns_spoofing "Enable DNS spoofing? (y/N): " DEFAULTS[DNS_SPOOFING] N || return $?
             if [[ "${enable_dns_spoofing}" =~ ^[Yy]$ ]]; then  
                 DEFAULTS[DNS_SPOOFING]=true
             elif [[ "${enable_dns_spoofing}" =~ ^[Nn]$ ]]; then
@@ -102,7 +103,7 @@ configure_dns_spoof() {
         
         if [[ "${DEFAULTS[DNS_SPOOFING]}" == true && -z "${ARG[SPOOF_TARGET_IP]}" ]]; then
             ui_commit_next _ui_commit_copy DEFAULTS[SPOOF_TARGET_IP]
-            ui_ask target_ip "Default Target IP for spoofing (leave empty for AP IP): " "${DEFAULTS[SPOOF_TARGET_IP]}"
+            ui_ask target_ip "Default Target IP for spoofing (leave empty for AP IP): " "${DEFAULTS[SPOOF_TARGET_IP]}" || return $?
             if [[ -n "${target_ip}" ]]; then
                 if validate_ip "${target_ip}"; then
                      DEFAULTS[SPOOF_TARGET_IP]="${target_ip}"
@@ -160,7 +161,7 @@ configure_dns_spoof() {
     else
         local collected_domains=""
         while true; do
-            ui_ask spoof_entry "Enter domains to spoof (format: domain.com or domain.com=1.2.3.4), empty line to finish: " ""
+            ui_ask spoof_entry "Enter domains to spoof (format: domain.com or domain.com=1.2.3.4), empty line to finish: " "" || return $?
             [[ -n "${spoof_entry}" ]] || break
             if [[ "${spoof_entry}" == *"="* ]]; then
                 local domain="${spoof_entry%%=*}"
@@ -188,12 +189,15 @@ configure_dns_spoof() {
 
     log "DNS Spoofing Enabled. (configure manually in dnsmasq.conf if needed)"
     configure_doh_blocking
+    rc=$?
+    (( rc == 3 )) && return 3
+    return "${rc}"
 }
 
 configure_doh_blocking() {
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[BLOCK_DOH]}" ]]; then
-            ui_ask_bool enable_doh_blocking "Block DNS-over-HTTPS (DoH) to enforce DNS spoofing? (y/N): " DEFAULTS[BLOCK_DOH] N
+            ui_ask_bool enable_doh_blocking "Block DNS-over-HTTPS (DoH) to enforce DNS spoofing? (y/N): " DEFAULTS[BLOCK_DOH] N || return $?
             if [[ "${enable_doh_blocking}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[BLOCK_DOH]=true
             elif [[ "${enable_doh_blocking}" =~ ^[Nn]$ ]]; then

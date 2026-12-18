@@ -102,7 +102,10 @@ sudo ./GhostAP.sh --interactive
 > Press `Enter` to accept a setting and move to the next one. Press
 > `Ctrl+Backspace` while answering a prompt to go back to the previous setting
 > and change it — the earlier answers stay pre-filled. Plain `Backspace` still
-> edits the current answer.
+> edits the current answer. If a change alters which settings apply (for
+> example, enabling Ethernet AP mode), setup restarts from the affected section
+> with the changed answer pre-filled instead of asking questions that no longer
+> apply.
 
 ### Quick Start Examples
 

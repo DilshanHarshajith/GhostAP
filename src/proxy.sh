@@ -14,7 +14,7 @@ configure_proxy() {
 
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[PROXY_ENABLED]}" ]]; then
-            ui_ask_bool enable_proxy "Enable proxy routing? (y/N): " DEFAULTS[PROXY_ENABLED] N
+            ui_ask_bool enable_proxy "Enable proxy routing? (y/N): " DEFAULTS[PROXY_ENABLED] N || return $?
             if [[ "${enable_proxy}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[PROXY_ENABLED]=true
             elif [[ "${enable_proxy}" =~ ^[Nn]$ ]]; then
@@ -33,7 +33,7 @@ configure_proxy() {
         select_from_list mode_choice "Proxy Mode:" \
             "Local Transparent Proxy (Intercept traffic on this AP)" \
             "Upstream Proxy (Forward to external HTTP/SOCKS proxy via redsocks)" \
-            "Remote Forwarding (Simple DNAT to external IP:Port)"
+            "Remote Forwarding (Simple DNAT to external IP:Port)" || return $?
         
         case "${mode_choice}" in
             "Local Transparent Proxy"*) proxy_mode="TRANSPARENT_LOCAL" ;;
@@ -64,7 +64,7 @@ configure_proxy() {
                 error "Proxy host required for ${proxy_mode} (use --proxy-host)"
             fi
             ui_commit_next _ui_commit_copy DEFAULTS[PROXY_HOST]
-            ui_ask proxy_host "Proxy/Remote Host IP: " "${proxy_host}"
+            ui_ask proxy_host "Proxy/Remote Host IP: " "${proxy_host}" || return $?
             DEFAULTS[PROXY_HOST]="${proxy_host}"
         fi
     fi
@@ -73,7 +73,7 @@ configure_proxy() {
         if [[ ${INTERACTIVE_MODE} == true ]]; then
             ui_commit_next _ui_commit_copy DEFAULTS[PROXY_PORT]
             ui_ask proxy_port "Proxy/Remote Port (default 8080): " "${DEFAULTS[PROXY_PORT]:-8080}" \
-                validate_port "Invalid port. Please enter a value between 1 and 65535."
+                validate_port "Invalid port. Please enter a value between 1 and 65535." || return $?
         else
             proxy_port="${DEFAULTS[PROXY_PORT]:-8080}"
         fi
@@ -84,7 +84,7 @@ configure_proxy() {
          if [[ -z "${ARG[PROXY_USER]}" ]]; then
              if [[ ${INTERACTIVE_MODE} == true ]]; then
                 ui_commit_next _ui_commit_copy DEFAULTS[PROXY_USER]
-                ui_ask user_input "Proxy Username (optional): " "${DEFAULTS[PROXY_USER]}"
+                ui_ask user_input "Proxy Username (optional): " "${DEFAULTS[PROXY_USER]}" || return $?
                 DEFAULTS[PROXY_USER]="${user_input:-"${DEFAULTS[PROXY_USER]}"}"
              fi
          fi
@@ -92,7 +92,7 @@ configure_proxy() {
          if [[ -n "${DEFAULTS[PROXY_USER]}" && -z "${ARG[PROXY_PASS]}" ]]; then
              if [[ ${INTERACTIVE_MODE} == true ]]; then
                 ui_commit_next _ui_commit_copy DEFAULTS[PROXY_PASS]
-                ui_ask user_input "Proxy Password: " "${DEFAULTS[PROXY_PASS]}" "" "" true
+                ui_ask user_input "Proxy Password: " "${DEFAULTS[PROXY_PASS]}" "" "" true || return $?
                 DEFAULTS[PROXY_PASS]="${user_input:-"${DEFAULTS[PROXY_PASS]}"}"
              fi
          fi
@@ -102,7 +102,7 @@ configure_proxy() {
          if [[ -z "${ARG[PROXY_TYPE]}" ]]; then
              local type_choice
              ui_commit_next _ui_commit_proxy_type
-             select_from_list type_choice "Upstream Proxy Type:" "HTTP" "SOCKS4" "SOCKS5"
+             select_from_list type_choice "Upstream Proxy Type:" "HTTP" "SOCKS4" "SOCKS5" || return $?
              DEFAULTS[PROXY_TYPE]="${type_choice,,}"
          fi
     fi

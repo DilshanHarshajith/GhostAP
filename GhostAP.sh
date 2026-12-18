@@ -50,27 +50,76 @@ main() {
     
     [[ -n "${CONFIG_FILE}" ]] && load_config
     
-    configure_interface
+    # Configuration is replayable: Ctrl+Backspace can change an answer that
+    # invalidates later questions (for example switching to Ethernet mode
+    # must not keep asking for SSID and channel). When that happens the
+    # affected stage is re-run from the beginning with the changed answer
+    # pre-filled, instead of continuing down the old branch.
+    local stages=(interface clone hostapd mac dhcp vpn internet proxy spoof captive capture save)
+    local stage stage_index start=0 rc abort
 
-    if [[ "${SCAN_APS_ONLY}" == true ]]; then
-        scan_show_nearby_aps
-        exit $?
-    fi
+    while true; do
+        if [[ -n "${UI_RESTART_STAGE}" ]]; then
+            start=0
+            for stage_index in "${!stages[@]}"; do
+                if [[ "${stages[stage_index]}" == "${UI_RESTART_STAGE}" ]]; then
+                    start=$stage_index
+                    break
+                fi
+            done
+            UI_RESTART_STAGE=""
+        else
+            start=0
+        fi
 
-    configure_clone
-    configure_hostapd
-    configure_mac_in_interactive
-    configure_dhcp || warn "DHCP configuration failed — AP may not assign addresses"
+        abort=false
+        for ((stage_index = start; stage_index < ${#stages[@]}; stage_index++)); do
+            stage="${stages[stage_index]}"
+            UI_STAGE="${stage}"
+            case "${stage}" in
+                interface)              configure_interface ;;
+                clone)                  configure_clone ;;
+                hostapd)                configure_hostapd ;;
+                mac)                    configure_mac_in_interactive ;;
+                dhcp)                   configure_dhcp ;;
+                vpn)                    configure_vpn ;;
+                internet)               configure_internet_sharing ;;
+                proxy)                  configure_proxy ;;
+                spoof)                  configure_dns_spoof ;;
+                captive)                configure_captive_portal ;;
+                capture)                configure_packet_capture ;;
+                save)                   save_config ;;
+            esac
+            rc=$?
 
-    configure_vpn            || warn "VPN feature skipped"
-    configure_internet_sharing || warn "Internet sharing feature skipped"
-    configure_proxy          || warn "Proxy feature skipped"
-    configure_dns_spoof      || warn "DNS spoofing feature skipped"
-    configure_captive_portal || warn "Captive portal feature skipped"
-    configure_packet_capture || warn "Packet capture feature skipped"
+            if (( rc == 3 )) || [[ -n "${UI_RESTART_STAGE}" ]]; then
+                abort=true
+                break
+            fi
 
-    save_config
-    
+            if [[ "${stage}" == "interface" && "${SCAN_APS_ONLY}" == true ]]; then
+                scan_show_nearby_aps
+                exit $?
+            fi
+
+            case "${stage}" in
+                dhcp)     (( rc == 0 )) || warn "DHCP configuration failed — AP may not assign addresses" ;;
+                vpn)      (( rc == 0 )) || warn "VPN feature skipped" ;;
+                internet) (( rc == 0 )) || warn "Internet sharing feature skipped" ;;
+                proxy)    (( rc == 0 )) || warn "Proxy feature skipped" ;;
+                spoof)    (( rc == 0 )) || warn "DNS spoofing feature skipped" ;;
+                captive)  (( rc == 0 )) || warn "Captive portal feature skipped" ;;
+                capture)  (( rc == 0 )) || warn "Packet capture feature skipped" ;;
+            esac
+        done
+
+        [[ "${abort}" == true ]] || break
+    done
+
+    UI_STAGE=""
+    UI_RESTART_IDX=-1
+    UI_RESTART_ANSWER=""
+
     start_services    
     
     show_status
