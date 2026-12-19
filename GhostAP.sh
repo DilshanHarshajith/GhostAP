@@ -55,7 +55,7 @@ main() {
     # must not keep asking for SSID and channel). When that happens the
     # affected stage is re-run from the beginning with the changed answer
     # pre-filled, instead of continuing down the old branch.
-    local stages=(interface clone hostapd mac dhcp vpn internet proxy spoof captive capture save)
+    local stages=(interface clone hostapd mac dhcp static_dhcp vpn internet proxy spoof captive capture save)
     local stage stage_index start=0 rc abort
 
     while true; do
@@ -82,6 +82,7 @@ main() {
                 hostapd)                configure_hostapd ;;
                 mac)                    configure_mac_in_interactive ;;
                 dhcp)                   configure_dhcp ;;
+                static_dhcp)            configure_static_dhcp ;;
                 vpn)                    configure_vpn ;;
                 internet)               configure_internet_sharing ;;
                 proxy)                  configure_proxy ;;
@@ -103,13 +104,14 @@ main() {
             fi
 
             case "${stage}" in
-                dhcp)     (( rc == 0 )) || warn "DHCP configuration failed — AP may not assign addresses" ;;
-                vpn)      (( rc == 0 )) || warn "VPN feature skipped" ;;
-                internet) (( rc == 0 )) || warn "Internet sharing feature skipped" ;;
-                proxy)    (( rc == 0 )) || warn "Proxy feature skipped" ;;
-                spoof)    (( rc == 0 )) || warn "DNS spoofing feature skipped" ;;
-                captive)  (( rc == 0 )) || warn "Captive portal feature skipped" ;;
-                capture)  (( rc == 0 )) || warn "Packet capture feature skipped" ;;
+                dhcp)        (( rc == 0 )) || warn "DHCP configuration failed — AP may not assign addresses" ;;
+                static_dhcp) (( rc == 0 )) || warn "Static DHCP reservation feature skipped" ;;
+                vpn)         (( rc == 0 )) || warn "VPN feature skipped" ;;
+                internet)    (( rc == 0 )) || warn "Internet sharing feature skipped" ;;
+                proxy)       (( rc == 0 )) || warn "Proxy feature skipped" ;;
+                spoof)       (( rc == 0 )) || warn "DNS spoofing feature skipped" ;;
+                captive)     (( rc == 0 )) || warn "Captive portal feature skipped" ;;
+                capture)     (( rc == 0 )) || warn "Packet capture feature skipped" ;;
             esac
         done
 
@@ -127,7 +129,8 @@ main() {
     log "Entering main loop, waiting for signals..."
 
     while true; do
-        sleep "${MONITOR_INTERVAL}"
+        # Always-on live client dashboard — joins/leaves + in-place redraw on TTY.
+        monitor_tick
 
         # Check processes (PIDS is non-empty once hostapd/dnsmasq have started)
         for process_pid in "${PIDS[@]}"; do
@@ -136,8 +139,18 @@ main() {
             fi
         done
 
-        # Always-on live client dashboard — joins/leaves + in-place redraw on TTY.
-        monitor_tick
+        local _key=""
+        if [[ -t 0 ]]; then
+            # Wait for the next tick, but also accept runtime commands.
+            if IFS= read -r -t "${MONITOR_INTERVAL}" -n 1 -s _key 2>/dev/null; then
+                case "${_key}" in
+                    s|S) manage_static_dhcp_interactive ;;
+                    q|Q) log "Quit requested by user"; cleanup; exit 0 ;;
+                esac
+            fi
+        else
+            sleep "${MONITOR_INTERVAL}"
+        fi
     done
 }
 

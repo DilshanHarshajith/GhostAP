@@ -289,6 +289,17 @@ parse_arguments() {
                 ARG[BLOCK_DOH]=1
                 shift
                 ;;
+            --static-ip|--static-ips|--static-dhcp)
+                DEFAULTS[STATIC_DHCP]=true
+                ARG[STATIC_DHCP]=1
+                if [[ -n "${2:-}" && ! "$2" =~ ^- ]]; then
+                    DEFAULTS[STATIC_DHCP_LEASES]="$2"
+                    ARG[STATIC_DHCP_LEASES]=1
+                    shift 2
+                else
+                    shift
+                fi
+                ;;
             --captive)
                 DEFAULTS[CAPTIVE_PORTAL]=true
                 ARG[CAPTIVE_PORTAL]=1

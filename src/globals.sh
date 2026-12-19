@@ -25,6 +25,7 @@ LOG_FILE="${LOG_DIR}/GhostAP.log"
 declare -g HOSTAPD_CONF="${CONFIG_DIR}/hostapd.conf"
 declare -g DNSMASQ_CONF="${CONFIG_DIR}/dnsmasq.conf"
 declare -g REDSOCKS_CONF="${CONFIG_DIR}/redsocks.conf"
+declare -g STATIC_DHCP_HOSTS_FILE="${CONFIG_DIR}/dhcp-hosts"
 
 # Log Files
 declare -g HOSTAPD_LOG="${LOG_DIR}/hostapd.log"
@@ -96,6 +97,11 @@ declare -A DEFAULTS=(
     [CAPTIVE_PORTAL]=false
     [CAPTIVE_PORT]="8880"
     [CAPTIVE_TEMPLATE]=""
+
+    # Static DHCP reservations (force specific IPs for clients)
+    # Format: "mac:ip,mac:ip" (comma-separated). Optional hostname: "mac:ip:name"
+    [STATIC_DHCP]=false
+    [STATIC_DHCP_LEASES]=""
 
     # Ethernet AP mode — use an ethernet interface instead of hostapd/WiFi
     [ETHERNET_MODE]=false

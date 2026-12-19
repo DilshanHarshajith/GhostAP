@@ -67,6 +67,7 @@ dhcp-range=192.168.${DEFAULTS[SUBNET]}.10,192.168.${DEFAULTS[SUBNET]}.250,255.25
 dhcp-option=6,192.168.${DEFAULTS[SUBNET]}.1
 dhcp-option=3,192.168.${DEFAULTS[SUBNET]}.1
 dhcp-leasefile=${TMP_DIR}/dhcp.leases
+dhcp-hostsfile=${STATIC_DHCP_HOSTS_FILE}
 dhcp-authoritative
 no-hosts
 log-queries
@@ -77,6 +78,16 @@ neg-ttl=60
 domain-needed
 bogus-priv
 EOF
+
+    # Ensure the static DHCP hosts file exists so dnsmasq can read it and
+    # operators can append reservations at runtime.
+    if [[ ! -f "${STATIC_DHCP_HOSTS_FILE}" ]]; then
+        : > "${STATIC_DHCP_HOSTS_FILE}"
+        if [[ -n "${SUDO_USER:-}" ]]; then
+            chown "${SUDO_USER}:${SUDO_USER}" "${STATIC_DHCP_HOSTS_FILE}" 2>/dev/null || true
+        fi
+        chmod 664 "${STATIC_DHCP_HOSTS_FILE}" 2>/dev/null || true
+    fi
         
     log "DHCP configured: Range=192.168.${DEFAULTS[SUBNET]}.10-250, DNS=${dns}"
 }
@@ -192,6 +203,330 @@ configure_dns_spoof() {
     rc=$?
     (( rc == 3 )) && return 3
     return "${rc}"
+}
+
+_static_dhcp_hosts_file() {
+    printf '%s' "${STATIC_DHCP_HOSTS_FILE:-${CONFIG_DIR}/dhcp-hosts}"
+}
+
+_reload_dnsmasq() {
+    local pid_file="${DNSMASQ_PID_FILE:-${TMP_DIR}/dnsmasq.pid}"
+    local pid=""
+
+    if [[ -f "${pid_file}" ]]; then
+        pid=$(<"${pid_file}")
+    fi
+    if [[ -z "${pid}" ]]; then
+        pid=$(pgrep -f "dnsmasq.*${DNSMASQ_CONF}" | head -1 || true)
+    fi
+    [[ -n "${pid}" ]] || return 1
+    kill -HUP "${pid}" 2>/dev/null
+}
+
+# Add/update a static DHCP reservation. Format written:
+#   <mac>,<ip>[,<name>]
+# Existing entries for the same MAC are replaced.
+add_static_dhcp_lease() {
+    local mac="$1" ip="$2" name="${3:-}"
+    local hosts_file
+    hosts_file="$(_static_dhcp_hosts_file)"
+
+    [[ -n "${mac}" ]] || { warn "Static DHCP: MAC address is required"; return 1; }
+    [[ -n "${ip}" ]] || { warn "Static DHCP: IP address is required"; return 1; }
+
+    mac="${mac,,}"
+    validate_mac "${mac}" || { warn "Static DHCP: invalid MAC address: ${mac}"; return 1; }
+    validate_ip "${ip}" || { warn "Static DHCP: invalid IP address: ${ip}"; return 1; }
+
+    local subnet_oct="${DEFAULTS[SUBNET]:-10}"
+    local expected_prefix="192.168.${subnet_oct}."
+    if [[ "${ip}" != ${expected_prefix}* ]]; then
+        warn "Static DHCP: ${ip} is outside the AP subnet (${expected_prefix}0/24)"
+        return 1
+    fi
+    if [[ "${ip}" == "192.168.${subnet_oct}.1" ]]; then
+        warn "Static DHCP: ${ip} is the AP gateway address"
+        return 1
+    fi
+
+    if [[ -n "${name}" ]]; then
+        # Keep hostname safe for dnsmasq hosts-file format.
+        if [[ ! "${name}" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; then
+            warn "Static DHCP: invalid hostname '${name}' (use letters/numbers/hyphens)"
+            return 1
+        fi
+    fi
+
+    mkdir -p "$(dirname "${hosts_file}")"
+    touch "${hosts_file}"
+
+    local tmp
+    tmp=$(mktemp "${hosts_file}.XXXXXX") || { warn "Static DHCP: failed to create temp file"; return 1; }
+    # Drop any existing reservation for this MAC (case-insensitive).
+    awk -v mac="${mac}" 'BEGIN{IGNORECASE=1}
+        /^[[:space:]]*$/ {print; next}
+        /^[[:space:]]*#/ {print; next}
+        {
+            line=$0; sub(/^[[:space:]]+/, "", line)
+            split(line, parts, /[,[:space:]]+/)
+            if (tolower(parts[1]) == mac) next
+        }
+        {print}
+    ' "${hosts_file}" > "${tmp}" || { rm -f "${tmp}"; warn "Static DHCP: failed to update hosts file"; return 1; }
+
+    if [[ -n "${name}" ]]; then
+        printf '%s,%s,%s\n' "${mac}" "${ip}" "${name}" >> "${tmp}"
+    else
+        printf '%s,%s\n' "${mac}" "${ip}" >> "${tmp}"
+    fi
+
+    mv "${tmp}" "${hosts_file}" || { rm -f "${tmp}"; warn "Static DHCP: failed to save hosts file"; return 1; }
+    if [[ -n "${SUDO_USER:-}" ]]; then
+        chown "${SUDO_USER}:${SUDO_USER}" "${hosts_file}" 2>/dev/null || true
+    fi
+    chmod 664 "${hosts_file}" 2>/dev/null || true
+
+    if _reload_dnsmasq; then
+        log "Static DHCP lease set: ${mac} -> ${ip}${name:+ (${name})}"
+        log "Client must renew its DHCP lease (reconnect) to receive the new IP."
+        return 0
+    fi
+
+    if pgrep -f "dnsmasq.*${DNSMASQ_CONF}" >/dev/null 2>&1; then
+        warn "Static DHCP lease saved to ${hosts_file}, but dnsmasq reload failed."
+        return 1
+    fi
+
+    log "Static DHCP lease saved: ${mac} -> ${ip}${name:+ (${name})} (will apply when dnsmasq starts)"
+    return 0
+}
+
+_list_static_dhcp_leases() {
+    local hosts_file
+    hosts_file="$(_static_dhcp_hosts_file)"
+    [[ -f "${hosts_file}" ]] || return 0
+    awk '
+        /^[[:space:]]*$/ {next}
+        /^[[:space:]]*#/ {next}
+        { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0); print }
+    ' "${hosts_file}"
+}
+
+# Parse and apply static DHCP reservations.
+# Accepted formats (comma or whitespace separated):
+#   mac:ip
+#   mac:ip:name
+#   mac=ip
+#   mac,ip[,name] (dnsmasq-style, when unambiguous)
+apply_static_dhcp_leases() {
+    local spec="$1"
+    local -a entries=()
+    local entry mac ip name ok=0 fail=0
+
+    [[ -n "${spec}" ]] || return 0
+
+    # Normalize separators to newlines.
+    local normalized
+    normalized=$(printf '%s' "${spec}" | tr ',' '\n')
+
+    while IFS= read -r entry; do
+        entry="${entry#"${entry%%[![:space:]]*}"}"
+        entry="${entry%"${entry##*[![:space:]]}"}"
+        [[ -z "${entry}" ]] && continue
+
+        mac="" ip="" name=""
+        if [[ "${entry}" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}([:=])(.*)$ ]]; then
+            # mac:ip, mac:ip:name, or mac=ip
+            mac="${entry:0:17}"
+            local rest="${entry:18}"
+            ip="${rest%%:*}"
+            if [[ "${rest}" == *:* ]]; then
+                name="${rest#*:}"
+            fi
+        elif [[ "${entry}" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}, ]]; then
+            # mac,ip[,name] (dnsmasq-style)
+            IFS=',' read -r mac ip name <<< "${entry}"
+        elif [[ "${entry}" == *"="* ]]; then
+            mac="${entry%%=*}"
+            ip="${entry#*=}"
+        else
+            warn "Static DHCP: invalid entry '${entry}' (expected mac:ip or mac:ip:name)"
+            ((fail++))
+            continue
+        fi
+
+        mac="${mac,,}"
+        if add_static_dhcp_lease "${mac}" "${ip}" "${name}"; then
+            ((ok++))
+        else
+            ((fail++))
+        fi
+    done <<< "${normalized}"
+
+    (( ok > 0 )) && log "Static DHCP reservations applied: ${ok} ok, ${fail} failed"
+    (( fail == 0 ))
+}
+
+configure_static_dhcp() {
+    local rc
+
+    if [[ "${INTERACTIVE_MODE}" == true ]]; then
+        if [[ -z "${ARG[STATIC_DHCP]}" ]]; then
+            ui_ask_bool enable_static_dhcp "Force static IPs for specific clients (DHCP reservations)? (y/N): " DEFAULTS[STATIC_DHCP] N || return $?
+            if [[ "${enable_static_dhcp}" =~ ^[Yy]$ ]]; then
+                DEFAULTS[STATIC_DHCP]=true
+            else
+                DEFAULTS[STATIC_DHCP]=false
+            fi
+        fi
+
+        if [[ "${DEFAULTS[STATIC_DHCP]}" == true && -z "${ARG[STATIC_DHCP_LEASES]}" ]]; then
+            echo "Enter static leases as mac:ip or mac:ip:name, separated by commas." >&2
+            echo "Example: aa:bb:cc:dd:ee:ff:192.168.${DEFAULTS[SUBNET]}.50,11:22:33:44:55:66:192.168.${DEFAULTS[SUBNET]}.51:phone" >&2
+            local leases=""
+            ui_ask leases "Static DHCP leases (leave empty to skip/add later): " "${DEFAULTS[STATIC_DHCP_LEASES]}" || return $?
+            DEFAULTS[STATIC_DHCP_LEASES]="${leases}"
+        fi
+    fi
+
+    [[ "${DEFAULTS[STATIC_DHCP]}" == true ]] || return 0
+
+    # Ensure hosts file exists (also created during DHCP config, but be safe).
+    local hosts_file
+    hosts_file="$(_static_dhcp_hosts_file)"
+    mkdir -p "$(dirname "${hosts_file}")"
+    touch "${hosts_file}"
+
+    if [[ -n "${DEFAULTS[STATIC_DHCP_LEASES]}" ]]; then
+        apply_static_dhcp_leases "${DEFAULTS[STATIC_DHCP_LEASES]}"
+        rc=$?
+        (( rc == 3 )) && return 3
+        return "${rc}"
+    fi
+
+    log "Static DHCP reservations enabled (no entries provided). Press 's' while running to add one, or edit ${hosts_file}."
+    return 0
+}
+
+# Interactive runtime manager (called from main loop when AP is running).
+manage_static_dhcp_interactive() {
+    local hosts_file
+    hosts_file="$(_static_dhcp_hosts_file)"
+
+    # Pause the in-place dashboard while prompting.
+    if [[ -t 2 ]]; then
+        tput cup 0 0 >&2 2>/dev/null
+        tput ed >&2 2>/dev/null
+    fi
+
+    echo >&2
+    echo "=== Static DHCP reservation ===" >&2
+    echo "Reservations file: ${hosts_file}" >&2
+    echo "Current reservations:" >&2
+    local existing
+    existing="$(_list_static_dhcp_leases)"
+    if [[ -n "${existing}" ]]; then
+        printf '%s\n' "${existing}" | sed 's/^/  /' >&2
+    else
+        echo "  (none)" >&2
+    fi
+    echo >&2
+
+    # Collect known clients from current lease/neigh state.
+    local -a clients=()
+    local -A seen_mac=()
+    local mac ip hostname line
+
+    if [[ -f "${TMP_DIR}/dhcp.leases" ]]; then
+        while read -r _ mac ip hostname _; do
+            [[ "${mac}" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]] || continue
+            mac="${mac,,}"
+            [[ -n "${seen_mac[${mac}]:-}" ]] && continue
+            seen_mac["${mac}"]=1
+            [[ "${hostname}" == "*" ]] && hostname=""
+            clients+=("${mac}|${ip}|${hostname}")
+        done < "${TMP_DIR}/dhcp.leases"
+    fi
+
+    # Also include ARP neighbors not present in leases.
+    local neigh_ip neigh_mac
+    while read -r neigh_ip _ _ neigh_mac _; do
+        [[ "${neigh_mac}" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]] || continue
+        neigh_mac="${neigh_mac,,}"
+        [[ -n "${seen_mac[${neigh_mac}]:-}" ]] && continue
+        seen_mac["${neigh_mac}"]=1
+        clients+=("${neigh_mac}|${neigh_ip}|")
+    done < <(ip neigh show dev "${DEFAULTS[INTERFACE]}" 2>/dev/null | awk '$1 ~ /^[0-9]+\./ && $3=="lladdr" {print $1, $2, $3, $4, $5}')
+
+    if (( ${#clients[@]} > 0 )); then
+        echo "Known clients:" >&2
+        local i=1
+        for line in "${clients[@]}"; do
+            IFS='|' read -r mac ip hostname <<< "${line}"
+            printf '  [%d] %s  %s%s\n' "${i}" "${mac}" "${ip:-N/A}" "${hostname:+  (${hostname})}" >&2
+            ((i++))
+        done
+        echo "  [m] Enter MAC manually" >&2
+        echo >&2
+
+        local choice=""
+        printf 'Select client [1-%d or m, Enter to cancel]: ' "${#clients[@]}" >&2
+        IFS= read -r choice || true
+        choice="${choice#"${choice%%[![:space:]]*}"}"
+        choice="${choice%"${choice##*[![:space:]]}"}"
+        [[ -z "${choice}" ]] && { echo "Cancelled." >&2; sleep 1; return 0; }
+
+        if [[ "${choice}" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#clients[@]} )); then
+            IFS='|' read -r mac ip hostname <<< "${clients[$((choice-1))]}"
+        elif [[ "${choice}" =~ ^[mM]$ ]]; then
+            mac=""; ip=""; hostname=""
+        else
+            echo "Invalid selection." >&2
+            sleep 1
+            return 1
+        fi
+    else
+        echo "No connected clients detected yet; you can still enter a MAC manually." >&2
+        mac=""; ip=""; hostname=""
+    fi
+
+    if [[ -z "${mac}" ]]; then
+        printf 'Client MAC address (aa:bb:cc:dd:ee:ff): ' >&2
+        IFS= read -r mac || true
+        mac="${mac#"${mac%%[![:space:]]*}"}"
+        mac="${mac%"${mac##*[![:space:]]}"}"
+    fi
+    [[ -n "${mac}" ]] || { echo "Cancelled." >&2; sleep 1; return 0; }
+    mac="${mac,,}"
+    if ! validate_mac "${mac}"; then
+        echo "Invalid MAC address: ${mac}" >&2
+        sleep 1
+        return 1
+    fi
+
+    local default_ip="${ip:-192.168.${DEFAULTS[SUBNET]:-10}.50}"
+    local new_ip=""
+    printf 'IP to assign for %s [%s]: ' "${mac}" "${default_ip}" >&2
+    IFS= read -r new_ip || true
+    new_ip="${new_ip#"${new_ip%%[![:space:]]*}"}"
+    new_ip="${new_ip%"${new_ip##*[![:space:]]}"}"
+    [[ -n "${new_ip}" ]] || new_ip="${default_ip}"
+
+    local name=""
+    printf 'Optional hostname [%s] (Enter to skip): ' "${hostname:-}" >&2
+    IFS= read -r name || true
+    name="${name#"${name%%[![:space:]]*}"}"
+    name="${name%"${name##*[![:space:]]}"}"
+    [[ -n "${name}" ]] || name="${hostname:-}"
+
+    echo >&2
+    if add_static_dhcp_lease "${mac}" "${new_ip}" "${name}"; then
+        echo "Saved. The client must reconnect (or renew DHCP) to get ${new_ip}." >&2
+    else
+        echo "Failed to apply static DHCP reservation." >&2
+    fi
+    echo "Press Enter to return to the live monitor..." >&2
+    IFS= read -r _ || true
 }
 
 configure_doh_blocking() {

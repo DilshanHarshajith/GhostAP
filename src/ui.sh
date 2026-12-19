@@ -459,6 +459,7 @@ show_status() {
     echo "IP Address: 192.168.${DEFAULTS[SUBNET]}.1"
     echo "DHCP Range: 192.168.${DEFAULTS[SUBNET]}.10-250"
     echo "DNS Server: ${DEFAULTS[DNS]}"
+    echo "Static DHCP: ${DEFAULTS[STATIC_DHCP]}${DEFAULTS[STATIC_DHCP_LEASES]:+ (${DEFAULTS[STATIC_DHCP_LEASES]})}"
     echo "Internet Sharing(From): ${DEFAULTS[SOURCE_INTERFACE]:-Disabled}"
     if [[ "${DEFAULTS[VPN_ROUTING]}" == true ]]; then
         local vpn_creds_status="None"
@@ -481,6 +482,7 @@ show_status() {
     
     echo
     echo "Access Point is running. Press Ctrl+C to stop."
+    echo "Press 's' to force a static IP for a connected client (DHCP reservation)."
     echo "Monitor logs: tail -f ${LOG_DIR}/GhostAP.log"
     [[ "${DEFAULTS[PACKET_CAPTURE]}" == true ]] && echo "View captures: ls -la \"${DEFAULTS[CAPTURE_FILE]}\""
 }
@@ -530,6 +532,10 @@ Feature Options:
                                 Domains format: domain.com=1.2.3.4|domain2.com=10.0.0.1
   --spoof-target IP             Default target IP for domains without explicit IP
   --block-doh                   Block DNS-over-HTTPS to enforce DNS spoofing
+  --static-ip [MAC:IP,...]      Force static DHCP IPs for specific clients
+                                Format: mac:ip or mac:ip:name, comma-separated
+                                Example: --static-ip "aa:bb:cc:dd:ee:ff:192.168.10.50,11:22:33:44:55:66:192.168.10.51:phone"
+                                You can also press 's' while the AP is running to add one interactively.
 
 Scan Options:
   --scan-aps [SECONDS]          Scan nearby access points using airodump-ng and print a
