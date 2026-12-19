@@ -166,8 +166,10 @@ _mon_parse_iw_sta() {
             case "${line}" in
                 *"signal:"*)
                     val="${line#*signal:}"
-                    val="${val//[^0-9-]/}"
-                    [[ "${val}" =~ ^-?[0-9]+$ ]] && signal="${val}"
+                    # Newer iw prints "signal: -42 [-42, -70] dBm" — take
+                    # the first dBm value, not the whole bracketed range.
+                    val="${val#"${val%%[![:space:]]*}"}"
+                    [[ "${val}" =~ ^(-?[0-9]+) ]] && signal="${BASH_REMATCH[1]}"
                     ;;
                 *"connected time:"*)
                     val="${line#*connected time:}"
@@ -231,6 +233,91 @@ _mon_fetch_neigh() {
     done <<< "${parsed}"
 }
 
+# ------------------------------------------------------------------
+# Per-client byte accounting for Ethernet AP mode (no radio counters)
+# ------------------------------------------------------------------
+# WiFi clients get rx/tx from hostapd/iw station counters. In Ethernet AP
+# mode there is no hostapd radio table, so those fields would always be
+# 0B/0B even while a client downloads. We install a private filter chain
+# with one RETURN rule per client IP in each direction; RETURN leaves the
+# normal firewall path untouched, but iptables still counts the bytes.
+_mon_acct_init() {
+    [[ "${DEFAULTS[ETHERNET_MODE]}" == true ]] || return 1
+    command -v iptables >/dev/null 2>&1 || return 1
+
+    if [[ "${_GHOSTAP_MON_ACCT_CHAINS:-false}" != true ]]; then
+        if ! iptables -t filter -N "${MON_ACCT_CHAIN}" 2>/dev/null; then
+            # A previous run may have left the chain behind — reuse it.
+            iptables -t filter -F "${MON_ACCT_CHAIN}" 2>/dev/null || return 1
+        fi
+        _GHOSTAP_MON_ACCT_CHAINS=true
+
+        local base
+        for base in INPUT OUTPUT FORWARD; do
+            if ! iptables -t filter -C "${base}" -j "${MON_ACCT_CHAIN}" 2>/dev/null; then
+                iptables -t filter -I "${base}" 1 -j "${MON_ACCT_CHAIN}" 2>/dev/null || return 1
+            fi
+        done
+    fi
+    return 0
+}
+
+_mon_acct_ensure_ip() {
+    local ip="$1"
+    [[ "${ip}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
+    [[ "${MON_ACCT_RULES[${ip}]:-}" == 1 ]] && return 0
+
+    # TX: client -> anywhere. RX: anywhere -> client. Order does not matter;
+    # the comment is how _mon_fetch_acct tells the two counters apart.
+    if iptables -t filter -A "${MON_ACCT_CHAIN}" -s "${ip}" \
+            -m comment --comment "TX:${ip}" -j RETURN 2>/dev/null &&
+       iptables -t filter -A "${MON_ACCT_CHAIN}" -d "${ip}" \
+            -m comment --comment "RX:${ip}" -j RETURN 2>/dev/null; then
+        MON_ACCT_RULES["${ip}"]=1
+        return 0
+    fi
+    # Roll back a partially installed pair.
+    iptables -t filter -D "${MON_ACCT_CHAIN}" -s "${ip}" \
+        -m comment --comment "TX:${ip}" -j RETURN 2>/dev/null || true
+    return 1
+}
+
+_mon_fetch_acct() {
+    MON_ACCT=()
+    _mon_acct_init || return 0
+
+    # Cover DHCP leases and ARP-only clients (e.g. static reservations that
+    # have not renewed yet). Rules are installed once per IP and reused.
+    local ip
+    for ip in "${!MON_IP2MAC[@]}"; do _mon_acct_ensure_ip "${ip}" || true; done
+    for ip in "${!MON_NEIGH[@]}";   do _mon_acct_ensure_ip "${ip}" || true; done
+
+    local raw
+    raw=$(iptables -t filter -L "${MON_ACCT_CHAIN}" -n -v -x 2>/dev/null) || return 0
+    for ip in "${!MON_ACCT_RULES[@]}"; do
+        local rx tx
+        rx=$(awk -v tag="RX:${ip}" 'index($0, "/* " tag " */") { print $2; exit }' <<< "${raw}")
+        tx=$(awk -v tag="TX:${ip}" 'index($0, "/* " tag " */") { print $2; exit }' <<< "${raw}")
+        MON_ACCT["${ip}"]="${rx:-0}|${tx:-0}"
+    done
+}
+
+# A client that left and came back with the same IP should not inherit its
+# previous download/upload totals. Zero both rules when a join is emitted.
+_mon_acct_zero_ip() {
+    local ip="$1"
+    [[ "${MON_ACCT_RULES[${ip}]:-}" == 1 ]] || return 0
+
+    local listing num rest
+    listing=$(iptables -t filter -L "${MON_ACCT_CHAIN}" -n -v -x --line-numbers 2>/dev/null) || return 0
+    while read -r num rest; do
+        [[ "${num}" =~ ^[0-9]+$ ]] || continue
+        if [[ "${rest}" == *"/* RX:${ip} */"* || "${rest}" == *"/* TX:${ip} */"* ]]; then
+            iptables -t filter -Z "${MON_ACCT_CHAIN}" "${num}" 2>/dev/null || true
+        fi
+    done <<< "${listing}"
+}
+
 # Is an ip neigh state "online"? REACHABLE (recently confirmed),
 # DELAY/PROBE (kernel is actively verifying), and PERMANENT (static
 # entry) mean the neighbor is believed alive. STALE alone is not proof
@@ -266,6 +353,16 @@ _mon_merge_record() {
         done
     fi
     IFS='|' read -r signal ctime rxb txb <<< "${MON_STA[${mac}]:-|||}"
+
+    # No radio in Ethernet AP mode: fall back to per-client iptables
+    # counters. Keep radio counters when they are available.
+    if [[ ( -z "${rxb}" || -z "${txb}" ) && -n "${ip}" &&
+          ( "${DEFAULTS[ETHERNET_MODE]}" == true || -z "${MON_RADIO_SOURCE}" ) ]]; then
+        local arx atx
+        IFS='|' read -r arx atx <<< "${MON_ACCT[${ip}]:-0|0}"
+        [[ -n "${rxb}" ]] || rxb="${arx:-0}"
+        [[ -n "${txb}" ]] || txb="${atx:-0}"
+    fi
 
     printf '%s|%s|%s|%s|%s|%s' "${ip}" "${hostname}" "${signal}" "${ctime}" "${rxb}" "${txb}"
 }
@@ -339,6 +436,7 @@ monitor_tick() {
     _mon_fetch_neigh "${iface}"
     if [[ "${DEFAULTS[ETHERNET_MODE]}" == true ]]; then
         MON_RADIO_SOURCE=""
+        _mon_fetch_acct
     else
         _mon_fetch_stations "${iface}"
     fi
@@ -363,6 +461,19 @@ monitor_tick() {
         fi
         if [[ -n "${MON_PENDING[${mac}]:-}" ]]; then
             unset MON_PENDING["${mac}"]
+            # Reset this IP's byte counters before the first render, so a
+            # reused IP does not inherit the previous client's totals.
+            local join_ip="" lookup
+            IFS='|' read -r join_ip _ <<< "${MON_LEASE[${mac}]:-|}"
+            if [[ -z "${join_ip}" ]]; then
+                for lookup in "${!MON_NEIGH_MAC[@]}"; do
+                    if [[ "${MON_NEIGH_MAC[${lookup}]}" == "${mac}" ]]; then
+                        join_ip="${lookup}"
+                        break
+                    fi
+                done
+            fi
+            [[ "${DEFAULTS[ETHERNET_MODE]}" == true && -n "${join_ip}" ]] && _mon_acct_zero_ip "${join_ip}"
             MONITOR_CLIENTS["${mac}"]="$(_mon_merge_record "${mac}")|Online"
             MON_ARP_MISSES["${mac}"]=0
             _mon_event join "${mac}" "${MONITOR_CLIENTS[${mac}]}"
@@ -555,6 +666,7 @@ monitor_snapshot() {
     _mon_fetch_neigh "${iface}"
     if [[ "${DEFAULTS[ETHERNET_MODE]}" == true ]]; then
         MON_RADIO_SOURCE=""
+        _mon_fetch_acct
     else
         _mon_fetch_stations "${iface}"
     fi

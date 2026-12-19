@@ -83,6 +83,17 @@ cleanup() {
         iptables -X GHOSTAP_CAPTIVE_FWD 2>/dev/null || true
     fi
 
+    # Per-client byte-accounting chain used by the live monitor in
+    # Ethernet AP mode (no hostapd/iw station counters there).
+    if [[ "${_GHOSTAP_MON_ACCT_CHAINS:-false}" == true ]] && command -v iptables >/dev/null 2>&1; then
+        local acct_chain="${MON_ACCT_CHAIN:-GHOSTAP_MON_ACCT}"
+        iptables -t filter -D FORWARD -j "${acct_chain}" 2>/dev/null || true
+        iptables -t filter -D INPUT -j "${acct_chain}" 2>/dev/null || true
+        iptables -t filter -D OUTPUT -j "${acct_chain}" 2>/dev/null || true
+        iptables -t filter -F "${acct_chain}" 2>/dev/null || true
+        iptables -t filter -X "${acct_chain}" 2>/dev/null || true
+    fi
+
     if [[ "${_GHOSTAP_TC_ADDED:-false}" == true ]] && command -v tc >/dev/null 2>&1 && [[ -n "${DEFAULTS[INTERFACE]}" ]]; then
         tc qdisc del dev "${DEFAULTS[INTERFACE]}" root 2>/dev/null || true
     fi

@@ -441,12 +441,12 @@ sudo ./GhostAP.sh --remote-proxy --proxy-host 10.0.0.10 --proxy-port 8080
 
 ### Connected Devices Monitoring
 
-When the AP is running, the main loop refreshes a live client dashboard every 2 s (`MONITOR_INTERVAL`) on the terminal. Data is joined from hostapd/iw station tables + dnsmasq leases + `ip neigh` ARP, so a device that drops without sending `DHCPRELEASE` stops being listed instead of lingering as a stale ghost. The dashboard overwrites itself in place (scroll-free), and joins/leaves are emitted to the log:
+When the AP is running, the main loop refreshes a live client dashboard every 2 s (`MONITOR_INTERVAL`) on the terminal. Data is joined from hostapd/iw station tables (or per-IP iptables counters in Ethernet AP mode) + dnsmasq leases + `ip neigh` ARP, so a device that drops without sending `DHCPRELEASE` stops being listed instead of lingering as a stale ghost. The dashboard overwrites itself in place (scroll-free), and joins/leaves are emitted to the log:
 
 - `MAC` · `IP` · `Hostname` (as sent in DHCP) — `*` shows as `Unknown`
 - `Signal` — dBm when the radio is available (`N/A` in Ethernet AP mode), rows sorted strongest-first
 - `Connected` — associated time (`hh:mm:ss`, or `N/A`)
-- `RX/TX` — cumulative bytes seen by the radio
+- `RX/TX` — cumulative bytes per client. In WiFi mode these come from the hostapd/iw radio counters; in Ethernet AP mode (no radio) they come from GhostAP's per-IP iptables accounting rules
 - `Status` — `Online` / `Leaving` (in grace window) — a client that fails both the radio and ARP checks for 3 consecutive ticks (`MON_OFFLINE_THRESHOLD`) is declared `left` and removed
 
 When the AP runs piped/non-interactively, only the `join`/`leave` events are logged — no terminal table is printed. `show_connected_clients` is kept as an alias for `monitor_snapshot` (one-shot table) for scripting and backward compatibility. Only use against clients/devices you own or are explicitly authorized to test.

@@ -131,6 +131,17 @@ declare -g MON_OFFLINE_THRESHOLD=3
 # Set once by monitor.sh; not a knob.
 declare -g MON_RADIO_SOURCE=""
 
+# When there is no radio (Ethernet AP mode), per-client byte counters come
+# from an iptables accounting chain instead of hostapd/iw station counters.
+# Keyed by client IP: "rx|tx" (rx = traffic destined to the client).
+declare -g -A MON_ACCT=()
+# IPs for which accounting rules have already been installed.
+declare -g -A MON_ACCT_RULES=()
+# Name of the GhostAP-owned filter chain used for that accounting.
+declare -g MON_ACCT_CHAIN="GHOSTAP_MON_ACCT"
+# True once this run has created/claimed the accounting chain (for cleanup).
+declare -g _GHOSTAP_MON_ACCT_CHAINS=false
+
 # Snapshot maps, rebuilt every tick. Keyed by lowercase colon MAC.
 declare -g -A MON_STA=()        # mac -> "signal|connected_time|rx|tx"   (from hostapd/iw)
 declare -g -A MON_LEASE=()      # mac -> "ip|hostname"                    (from dnsmasq leases)
