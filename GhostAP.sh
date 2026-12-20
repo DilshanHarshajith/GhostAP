@@ -38,6 +38,8 @@ main() {
     # Parse Arguments
     parse_arguments "$@"
     
+    prompt_preset_selection
+
     trap 'handle_signal SIGINT' SIGINT
     trap 'handle_signal SIGTERM' SIGTERM
         

@@ -9,7 +9,9 @@ configure_packet_capture() {
 
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[PACKET_CAPTURE]}" ]]; then
-            ui_ask_bool enable_capture "Enable packet capture? (y/N): " DEFAULTS[PACKET_CAPTURE] N || return $?
+            local capture_default="N" capture_prompt="Enable packet capture? (y/N): "
+            if [[ "${DEFAULTS[PACKET_CAPTURE]}" == true ]]; then capture_default="Y"; capture_prompt="Enable packet capture? (Y/n): "; fi
+            ui_ask_bool enable_capture "${capture_prompt}" DEFAULTS[PACKET_CAPTURE] "${capture_default}" || return $?
             if [[ "${enable_capture}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[PACKET_CAPTURE]=true
                 ui_commit_next _ui_commit_copy DEFAULTS[CAPTURE_FILE]

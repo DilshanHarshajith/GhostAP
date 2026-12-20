@@ -11,9 +11,17 @@ configure_dhcp() {
     if [[ "${INTERACTIVE_MODE}" == true ]]; then
 
         if [[ -z "${ARG[DNS]}" ]]; then
-            local dns_choice
+            local dns_choice dns_default=1
+            case "${dns}" in
+                "8.8.8.8") dns_default=1 ;;
+                "1.1.1.1") dns_default=2 ;;
+                "208.67.222.222") dns_default=3 ;;
+                "192.168.${subnet_oct}.1") dns_default=4 ;;
+                "") dns_default=1 ;;
+                *) dns_default=5 ;;
+            esac
             ui_commit_next _ui_commit_dns
-            select_from_list dns_choice "DNS server:" 1 \
+            select_from_list dns_choice "DNS server:" "${dns_default}" \
                 "Google (8.8.8.8)" \
                 "Cloudflare (1.1.1.1)" \
                 "OpenDNS (208.67.222.222)" \
@@ -104,7 +112,9 @@ configure_dns_spoof() {
     local rc
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[DNS_SPOOFING]}" ]]; then
-            ui_ask_bool enable_dns_spoofing "Enable DNS spoofing? (y/N): " DEFAULTS[DNS_SPOOFING] N || return $?
+            local spoof_default="N" spoof_prompt="Enable DNS spoofing? (y/N): "
+            if [[ "${DEFAULTS[DNS_SPOOFING]}" == true ]]; then spoof_default="Y"; spoof_prompt="Enable DNS spoofing? (Y/n): "; fi
+            ui_ask_bool enable_dns_spoofing "${spoof_prompt}" DEFAULTS[DNS_SPOOFING] "${spoof_default}" || return $?
             if [[ "${enable_dns_spoofing}" =~ ^[Yy]$ ]]; then  
                 DEFAULTS[DNS_SPOOFING]=true
             elif [[ "${enable_dns_spoofing}" =~ ^[Nn]$ ]]; then
@@ -372,7 +382,9 @@ configure_static_dhcp() {
 
     if [[ "${INTERACTIVE_MODE}" == true ]]; then
         if [[ -z "${ARG[STATIC_DHCP]}" ]]; then
-            ui_ask_bool enable_static_dhcp "Force static IPs for specific clients (DHCP reservations)? (y/N): " DEFAULTS[STATIC_DHCP] N || return $?
+            local static_default="N" static_prompt="Force static IPs for specific clients (DHCP reservations)? (y/N): "
+            if [[ "${DEFAULTS[STATIC_DHCP]}" == true ]]; then static_default="Y"; static_prompt="Force static IPs for specific clients (DHCP reservations)? (Y/n): "; fi
+            ui_ask_bool enable_static_dhcp "${static_prompt}" DEFAULTS[STATIC_DHCP] "${static_default}" || return $?
             if [[ "${enable_static_dhcp}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[STATIC_DHCP]=true
             else
@@ -532,7 +544,9 @@ manage_static_dhcp_interactive() {
 configure_doh_blocking() {
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[BLOCK_DOH]}" ]]; then
-            ui_ask_bool enable_doh_blocking "Block DNS-over-HTTPS (DoH) to enforce DNS spoofing? (y/N): " DEFAULTS[BLOCK_DOH] N || return $?
+            local doh_default="N" doh_prompt="Block DNS-over-HTTPS (DoH) to enforce DNS spoofing? (y/N): "
+            if [[ "${DEFAULTS[BLOCK_DOH]}" == true ]]; then doh_default="Y"; doh_prompt="Block DNS-over-HTTPS (DoH) to enforce DNS spoofing? (Y/n): "; fi
+            ui_ask_bool enable_doh_blocking "${doh_prompt}" DEFAULTS[BLOCK_DOH] "${doh_default}" || return $?
             if [[ "${enable_doh_blocking}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[BLOCK_DOH]=true
             elif [[ "${enable_doh_blocking}" =~ ^[Nn]$ ]]; then

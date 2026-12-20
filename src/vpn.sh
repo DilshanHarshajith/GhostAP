@@ -7,7 +7,9 @@ configure_vpn() {
 
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[VPN_ROUTING]}" ]]; then
-            ui_ask_bool enable_vpn "Enable VPN routing (y/N): " DEFAULTS[VPN_ROUTING] N || return $?
+            local vpn_default="N" vpn_prompt="Enable VPN routing (y/N): "
+            if [[ "${DEFAULTS[VPN_ROUTING]}" == true ]]; then vpn_default="Y"; vpn_prompt="Enable VPN routing (Y/n): "; fi
+            ui_ask_bool enable_vpn "${vpn_prompt}" DEFAULTS[VPN_ROUTING] "${vpn_default}" || return $?
             if [[ "${enable_vpn}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[VPN_ROUTING]=true
             else

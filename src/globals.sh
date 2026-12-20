@@ -112,6 +112,7 @@ declare -A ARG
 declare -g INTERACTIVE_MODE=false
 declare -g SAVE_PRESET=false
 declare -g PRESET_FILE="${PRESET_DIR}/default.conf"
+declare -g PRESET_FILE_SET_BY_CLI=false
 
 # --scan-aps: one-shot standalone AP survey, not a saved preset setting
 declare -g SCAN_APS_ONLY=false

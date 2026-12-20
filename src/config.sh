@@ -51,6 +51,77 @@ _preset_decode_value() {
     DECODED_PRESET_VALUE="${out}"
 }
 
+prompt_preset_selection() {
+    # Skip if a preset was explicitly provided via CLI.
+    [[ "${PRESET_FILE_SET_BY_CLI:-false}" == true ]] && return 0
+    # Only prompt in interactive mode; non-interactive keeps existing behavior.
+    [[ "${INTERACTIVE_MODE}" != true ]] && return 0
+
+    local -a presets=()
+    if [[ -d "${PRESET_DIR}" ]]; then
+        local f name
+        while IFS= read -r f; do
+            [[ -n "$f" ]] || continue
+            name="$(basename "$f")"
+            presets+=("$name")
+        done < <(find "${PRESET_DIR}" -maxdepth 1 -type f -name '*.conf' 2>/dev/null | LC_ALL=C sort)
+    fi
+
+    if [[ ${#presets[@]} -eq 0 ]]; then
+        # No presets to choose from; don't auto-load a default preset.
+        PRESET_FILE=""
+        return 0
+    fi
+
+    local prompt="Available presets:"
+    local i
+    for i in "${!presets[@]}"; do
+        prompt+=$'\n'"  [$((i+1))] ${presets[$i]%.conf}"
+    done
+    prompt+=$'\n'"Select a preset by number (Enter to skip, #N/~N to load and edit): "
+
+    local choice
+    if ! read -r -p "${prompt}" choice; then
+        echo
+        PRESET_FILE=""
+        return 0
+    fi
+
+    # Trim whitespace.
+    choice="${choice#"${choice%%[![:space:]]*}"}"
+    choice="${choice%"${choice##*[![:space:]]}"}"
+
+    # Skip on empty input.
+    if [[ -z "${choice}" ]]; then
+        PRESET_FILE=""
+        return 0
+    fi
+
+    local mode="apply"
+    case "${choice}" in
+        [#~]*)
+            mode="edit"
+            choice="${choice#[#~]}"
+            choice="${choice#"${choice%%[![:space:]]*}"}"
+            ;;
+    esac
+
+    if [[ "${choice}" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#presets[@]} )); then
+        PRESET_FILE="${PRESET_DIR}/${presets[$((choice-1))]}"
+        if [[ "${mode}" == "apply" ]]; then
+            # Apply the selected preset directly; skip the interactive config wizard.
+            INTERACTIVE_MODE=false
+            log "Using preset: ${presets[$((choice-1))]%.conf} (${PRESET_FILE})"
+        else
+            # Load preset values as defaults, then continue interactive wizard for edits.
+            log "Using preset as editable defaults: ${presets[$((choice-1))]%.conf} (${PRESET_FILE})"
+        fi
+    else
+        warn "Invalid preset selection '${choice}'. Continuing without a preset."
+        PRESET_FILE=""
+    fi
+}
+
 load_preset() {
     [[ -f "${PRESET_FILE}" ]] || return 0
     
@@ -97,7 +168,12 @@ load_preset() {
 }
 
 save_preset() {
-    local default_preset_name=$(basename "${PRESET_FILE}" .conf)
+    local default_preset_name
+    if [[ -n "${PRESET_FILE}" ]]; then
+        default_preset_name=$(basename "${PRESET_FILE}" .conf)
+    else
+        default_preset_name="default"
+    fi
     if [[ "${SAVE_PRESET}" != true && "${INTERACTIVE_MODE}" = true ]]; then
         ui_ask save "Save preset? [y/N]: " "N" || return $?
         if [[ "${save}" =~ ^[Yy]$ ]]; then
@@ -147,6 +223,7 @@ parse_arguments() {
                 fi
                 # Absolute paths are used as-is
                 [[ -f "${PRESET_FILE}" ]] || error "Preset file not found: ${PRESET_FILE}"
+                PRESET_FILE_SET_BY_CLI=true
                 shift 2
                 ;;
             --save)

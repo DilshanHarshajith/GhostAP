@@ -14,7 +14,9 @@ configure_proxy() {
 
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[PROXY_ENABLED]}" ]]; then
-            ui_ask_bool enable_proxy "Enable proxy routing? (y/N): " DEFAULTS[PROXY_ENABLED] N || return $?
+            local proxy_default="N" proxy_prompt="Enable proxy routing? (y/N): "
+            if [[ "${DEFAULTS[PROXY_ENABLED]}" == true ]]; then proxy_default="Y"; proxy_prompt="Enable proxy routing? (Y/n): "; fi
+            ui_ask_bool enable_proxy "${proxy_prompt}" DEFAULTS[PROXY_ENABLED] "${proxy_default}" || return $?
             if [[ "${enable_proxy}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[PROXY_ENABLED]=true
             elif [[ "${enable_proxy}" =~ ^[Nn]$ ]]; then
@@ -28,9 +30,14 @@ configure_proxy() {
     # Determine Proxy Mode
     if [[ ${INTERACTIVE_MODE} == true && -z "${ARG[PROXY_MODE]}" ]]; then
         echo "Select Proxy Mode:"
-        local mode_choice
+        local mode_choice mode_default=1
+        case "${proxy_mode}" in
+            TRANSPARENT_LOCAL) mode_default=1 ;;
+            TRANSPARENT_UPSTREAM) mode_default=2 ;;
+            REMOTE_DNAT) mode_default=3 ;;
+        esac
         ui_commit_next _ui_commit_proxy_mode
-        select_from_list mode_choice "Proxy Mode:" \
+        select_from_list mode_choice "Proxy Mode:" "${mode_default}" \
             "Local Transparent Proxy (Intercept traffic on this AP)" \
             "Upstream Proxy (Forward to external HTTP/SOCKS proxy via redsocks)" \
             "Remote Forwarding (Simple DNAT to external IP:Port)" || return $?

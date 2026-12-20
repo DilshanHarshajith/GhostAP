@@ -38,8 +38,14 @@ configure_hostapd() {
                     ["WPA2-PSK (password)"]="wpa2"
                     ["WPA3-SAE (WPA3)"]="wpa3"
                 )
+                local sec_default=1
+                case "${security}" in
+                    open) sec_default=1 ;;
+                    wpa2) sec_default=2 ;;
+                    wpa3) sec_default=3 ;;
+                esac
                 ui_commit_next _ui_commit_security
-                select_from_list sec_choice "Security type:" 1 "Open (no password)" "WPA2-PSK (password)" "WPA3-SAE (WPA3)" || return $?
+                select_from_list sec_choice "Security type:" "${sec_default}" "Open (no password)" "WPA2-PSK (password)" "WPA3-SAE (WPA3)" || return $?
                 security="${SECURITY_MAP[${sec_choice}]}"
             fi
         fi

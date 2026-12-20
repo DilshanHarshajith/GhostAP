@@ -12,7 +12,12 @@ configure_interface() {
             log "Interface ${DEFAULTS[INTERFACE]} has no wireless capability — enabling Ethernet AP mode automatically."
         fi
     elif [[ "${INTERACTIVE_MODE}" == true && -z "${ARG[ETHERNET_MODE]}" ]]; then
-        ui_ask_bool eth_mode_input "Use ethernet AP mode? (y/N): " DEFAULTS[ETHERNET_MODE] N || return $?
+        local eth_default="N" eth_prompt="Use ethernet AP mode? (y/N): "
+        if [[ "${DEFAULTS[ETHERNET_MODE]}" == true ]]; then
+            eth_default="Y"
+            eth_prompt="Use ethernet AP mode? (Y/n): "
+        fi
+        ui_ask_bool eth_mode_input "${eth_prompt}" DEFAULTS[ETHERNET_MODE] "${eth_default}" || return $?
         if [[ "${eth_mode_input}" =~ ^[Yy]$ ]]; then
             DEFAULTS[ETHERNET_MODE]=true
             log "Ethernet AP mode enabled."
@@ -32,25 +37,49 @@ _configure_wireless_interface() {
     local interfaces
     mapfile -t interfaces < <(get_wireless_interfaces)
 
-    if [[ ${INTERACTIVE_MODE} == true ]]; then
-        if [[ -z "${ARG[INTERFACE]}" ]]; then
-            select_from_list DEFAULTS[INTERFACE] "Select wireless interface:" "${interfaces[@]}" || return $?
-            log "Selected interface: ${DEFAULTS[INTERFACE]}"
-        else
-            log "Using specified interface: ${DEFAULTS[INTERFACE]}"
-        fi
-    else
-        if [[ -n "${ARG[INTERFACE]}" ]]; then
-            log "Selected interface: ${DEFAULTS[INTERFACE]}"
-        else
-            local auto_interface
-            auto_interface=$(get_wireless_interfaces | head -n 1)
-            if [[ -n "${auto_interface}" ]]; then
-                DEFAULTS[INTERFACE]="${auto_interface}"
-                warn "No wireless interface specified. Automatically selected: ${DEFAULTS[INTERFACE]}"
-            else
-                error "No wireless interface found or specified. Use -i <interface>"
+    # Use preset/CLI interface when it exists and matches this mode (interactive or not).
+    if [[ -z "${ARG[INTERFACE]}" && -n "${DEFAULTS[INTERFACE]}" ]]; then
+        if ip link show "${DEFAULTS[INTERFACE]}" >/dev/null 2>&1; then
+            if [[ -e "/sys/class/net/${DEFAULTS[INTERFACE]}/wireless" ]]; then
+                log "Using configured wireless interface: ${DEFAULTS[INTERFACE]}"
+                return 0
             fi
+            warn "Configured interface ${DEFAULTS[INTERFACE]} is not wireless; selecting a wireless interface."
+            DEFAULTS[INTERFACE]=""
+        else
+            warn "Configured interface ${DEFAULTS[INTERFACE]} was not found on this system."
+            DEFAULTS[INTERFACE]=""
+        fi
+    fi
+
+    if [[ -n "${ARG[INTERFACE]}" ]]; then
+        log "Using specified interface: ${DEFAULTS[INTERFACE]}"
+    elif [[ ${INTERACTIVE_MODE} == true || -t 0 ]]; then
+        if [[ ${#interfaces[@]} -eq 0 ]]; then
+            error "No wireless interface found or specified. Use -i <interface>"
+        fi
+        local iface_default=""
+        local i
+        for i in "${!interfaces[@]}"; do
+            if [[ "${interfaces[$i]}" == "${DEFAULTS[INTERFACE]}" ]]; then
+                iface_default="$((i+1))"
+                break
+            fi
+        done
+        if [[ -n "${iface_default}" ]]; then
+            select_from_list DEFAULTS[INTERFACE] "Select wireless interface:" "${iface_default}" "${interfaces[@]}" || return $?
+        else
+            select_from_list DEFAULTS[INTERFACE] "Select wireless interface:" "${interfaces[@]}" || return $?
+        fi
+        log "Selected interface: ${DEFAULTS[INTERFACE]}"
+    else
+        local auto_interface
+        auto_interface=$(get_wireless_interfaces | head -n 1)
+        if [[ -n "${auto_interface}" ]]; then
+            DEFAULTS[INTERFACE]="${auto_interface}"
+            warn "No wireless interface specified/found. Automatically selected: ${DEFAULTS[INTERFACE]}"
+        else
+            error "No wireless interface found or specified. Use -i <interface>"
         fi
     fi
 
@@ -69,25 +98,49 @@ _configure_ethernet_interface() {
     local interfaces
     mapfile -t interfaces < <(get_ethernet_interfaces)
 
-    if [[ ${INTERACTIVE_MODE} == true ]]; then
-        if [[ -z "${ARG[INTERFACE]}" ]]; then
-            select_from_list DEFAULTS[INTERFACE] "Select ethernet interface (facing downstream router or directly connected PC):" "${interfaces[@]}" || return $?
-            log "Selected interface: ${DEFAULTS[INTERFACE]}"
-        else
-            log "Using specified interface: ${DEFAULTS[INTERFACE]}"
-        fi
-    else
-        if [[ -n "${ARG[INTERFACE]}" ]]; then
-            log "Using specified ethernet interface: ${DEFAULTS[INTERFACE]}"
-        else
-            local auto_interface
-            auto_interface=$(get_ethernet_interfaces | head -n 1)
-            if [[ -n "${auto_interface}" ]]; then
-                DEFAULTS[INTERFACE]="${auto_interface}"
-                warn "No ethernet interface specified. Automatically selected: ${DEFAULTS[INTERFACE]}"
-            else
-                error "No ethernet interface found. Use -i <interface>"
+    # Use preset/CLI interface when it exists and matches this mode (interactive or not).
+    if [[ -z "${ARG[INTERFACE]}" && -n "${DEFAULTS[INTERFACE]}" ]]; then
+        if ip link show "${DEFAULTS[INTERFACE]}" >/dev/null 2>&1; then
+            if [[ ! -e "/sys/class/net/${DEFAULTS[INTERFACE]}/wireless" ]]; then
+                log "Using configured ethernet interface: ${DEFAULTS[INTERFACE]}"
+                return 0
             fi
+            warn "Configured interface ${DEFAULTS[INTERFACE]} is wireless; selecting an ethernet interface."
+            DEFAULTS[INTERFACE]=""
+        else
+            warn "Configured interface ${DEFAULTS[INTERFACE]} was not found on this system."
+            DEFAULTS[INTERFACE]=""
+        fi
+    fi
+
+    if [[ -n "${ARG[INTERFACE]}" ]]; then
+        log "Using specified ethernet interface: ${DEFAULTS[INTERFACE]}"
+    elif [[ ${INTERACTIVE_MODE} == true || -t 0 ]]; then
+        if [[ ${#interfaces[@]} -eq 0 ]]; then
+            error "No ethernet interface found. Use -i <interface>"
+        fi
+        local iface_default=""
+        local i
+        for i in "${!interfaces[@]}"; do
+            if [[ "${interfaces[$i]}" == "${DEFAULTS[INTERFACE]}" ]]; then
+                iface_default="$((i+1))"
+                break
+            fi
+        done
+        if [[ -n "${iface_default}" ]]; then
+            select_from_list DEFAULTS[INTERFACE] "Select ethernet interface (facing downstream router or directly connected PC):" "${iface_default}" "${interfaces[@]}" || return $?
+        else
+            select_from_list DEFAULTS[INTERFACE] "Select ethernet interface (facing downstream router or directly connected PC):" "${interfaces[@]}" || return $?
+        fi
+        log "Selected interface: ${DEFAULTS[INTERFACE]}"
+    else
+        local auto_interface
+        auto_interface=$(get_ethernet_interfaces | head -n 1)
+        if [[ -n "${auto_interface}" ]]; then
+            DEFAULTS[INTERFACE]="${auto_interface}"
+            warn "No ethernet interface specified/found. Automatically selected: ${DEFAULTS[INTERFACE]}"
+        else
+            error "No ethernet interface found. Use -i <interface>"
         fi
     fi
 
@@ -130,7 +183,9 @@ configure_clone(){
 
     if [[ ${INTERACTIVE_MODE} == true ]]; then
         if [[ -z "${ARG[CLONE]}" ]]; then
-            ui_ask_bool enable_clone "Enable interface cloning? (y/N): " DEFAULTS[CLONE] N || return $?
+            local clone_default="N" clone_prompt="Enable interface cloning? (y/N): "
+            if [[ "${DEFAULTS[CLONE]}" == true ]]; then clone_default="Y"; clone_prompt="Enable interface cloning? (Y/n): "; fi
+            ui_ask_bool enable_clone "${clone_prompt}" DEFAULTS[CLONE] "${clone_default}" || return $?
             if [[ "${enable_clone}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[CLONE]=true
                 log "Interface cloning enabled."

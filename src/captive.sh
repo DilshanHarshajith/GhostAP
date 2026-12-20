@@ -400,7 +400,9 @@ _captive_validate_template() {
 configure_captive_portal() {
     if [[ "${INTERACTIVE_MODE}" == true ]]; then
         if [[ -z "${ARG[CAPTIVE_PORTAL]}" ]]; then
-            ui_ask_bool enable_captive "Enable captive portal? (y/N): " DEFAULTS[CAPTIVE_PORTAL] N || return $?
+            local captive_default="N" captive_prompt="Enable captive portal? (y/N): "
+            if [[ "${DEFAULTS[CAPTIVE_PORTAL]}" == true ]]; then captive_default="Y"; captive_prompt="Enable captive portal? (Y/n): "; fi
+            ui_ask_bool enable_captive "${captive_prompt}" DEFAULTS[CAPTIVE_PORTAL] "${captive_default}" || return $?
             if [[ "${enable_captive}" =~ ^[Yy]$ ]]; then
                 DEFAULTS[CAPTIVE_PORTAL]=true
             elif [[ "${enable_captive}" =~ ^[Nn]$ ]]; then
