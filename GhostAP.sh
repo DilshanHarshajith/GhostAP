@@ -133,9 +133,13 @@ main() {
         monitor_tick
 
         # Check processes (PIDS is non-empty once hostapd/dnsmasq have started)
-        for process_pid in "${PIDS[@]}"; do
+        for i in "${!PIDS[@]}"; do
+            process_pid="${PIDS[$i]}"
             if [[ -n "${process_pid}" ]] && ! kill -0 "${process_pid}" 2>/dev/null; then
-                warn "Process ${process_pid} died unexpectedly"
+                if [[ "${_GHOSTAP_SHUTTING_DOWN:-false}" != true ]]; then
+                    warn "Process ${process_pid} died unexpectedly"
+                fi
+                unset 'PIDS[i]'
             fi
         done
 
@@ -145,11 +149,17 @@ main() {
             if IFS= read -r -t "${MONITOR_INTERVAL}" -n 1 -s _key 2>/dev/null; then
                 case "${_key}" in
                     s|S) manage_static_dhcp_interactive ;;
-                    q|Q) log "Quit requested by user"; cleanup; exit 0 ;;
+                    q|Q)
+                        _GHOSTAP_SHUTTING_DOWN=true
+                        log "Quit requested by user"
+                        cleanup
+                        exit 0
+                        ;;
                 esac
             fi
         else
-            sleep "${MONITOR_INTERVAL}"
+            sleep "${MONITOR_INTERVAL}" &
+            wait $! 2>/dev/null || true
         fi
     done
 }

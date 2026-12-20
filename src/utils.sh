@@ -22,6 +22,13 @@ debug() {
 
 # Cleanup function
 cleanup() {
+    # Prevent re-entrant cleanup (signal arrives while cleanup is running).
+    if [[ "${_GHOSTAP_CLEANUP_DONE:-false}" == true ]]; then
+        return 0
+    fi
+    _GHOSTAP_SHUTTING_DOWN=true
+    _GHOSTAP_CLEANUP_DONE=true
+
     log "Starting cleanup process..."
     local cleanup_errors=0
     
@@ -260,6 +267,7 @@ validate_mac() {
 
 handle_signal() {
     local signal="$1"
+    _GHOSTAP_SHUTTING_DOWN=true
     log "Received signal: ${signal}"
     cleanup
     exit 0

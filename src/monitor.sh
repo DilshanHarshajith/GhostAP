@@ -69,12 +69,19 @@ _mon_fetch_stations() {
     # config sets ctrl_interface (our generated config does not), so
     # bound the connect with a short timeout and fall through to iw.
     if command -v hostapd_cli >/dev/null 2>&1; then
-        local raw
-        raw=$(hostapd_cli -t 2 -i "${iface}" all_sta 2>/dev/null)
-        if [[ -z "${raw}" ]]; then
-            raw=$(hostapd_cli -t 2 -p /var/run/hostapd -i "${iface}" all_sta 2>/dev/null)
+        local raw=""
+        if command -v timeout >/dev/null 2>&1; then
+            raw=$(timeout 2 hostapd_cli -i "${iface}" all_sta 2>/dev/null)
+            if [[ -z "${raw}" || "${raw}" == *"FAIL"* || "${raw}" == *"usage:"* ]]; then
+                raw=$(timeout 2 hostapd_cli -p /var/run/hostapd -i "${iface}" all_sta 2>/dev/null)
+            fi
+        else
+            raw=$(hostapd_cli -i "${iface}" all_sta 2>/dev/null)
+            if [[ -z "${raw}" || "${raw}" == *"FAIL"* || "${raw}" == *"usage:"* ]]; then
+                raw=$(hostapd_cli -p /var/run/hostapd -i "${iface}" all_sta 2>/dev/null)
+            fi
         fi
-        if [[ -n "${raw}" && "${raw}" != *"FAIL"* ]]; then
+        if [[ -n "${raw}" && "${raw}" != *"FAIL"* && "${raw}" != *"usage:"* && "${raw}" != *"invalid option"* ]]; then
             MON_RADIO_SOURCE="hostapd"
             _mon_parse_hostapd_sta "${raw}"
             return 0
