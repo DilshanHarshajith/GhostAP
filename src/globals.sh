@@ -15,7 +15,7 @@ APP_USER_DIR="${USER_HOME}/GhostAP"
 WORKING_DIR="$(pwd)"
 
 CONFIG_DIR="${APP_USER_DIR}/Config"
-SETUP_DIR="${APP_USER_DIR}/Setups"
+PRESET_DIR="${APP_USER_DIR}/Presets"
 LOG_DIR="${APP_USER_DIR}/Logs"
 OUT_DIR="${WORKING_DIR}"
 TMP_DIR="${APP_USER_DIR}/Temp"
@@ -43,7 +43,7 @@ declare -g DNSMASQ_PID_FILE="${TMP_DIR}/dnsmasq.pid"
 
 DIRS=(
     "${CONFIG_DIR}"
-    "${SETUP_DIR}"
+    "${PRESET_DIR}"
     "${LOG_DIR}"
     "${OUT_DIR}"
     "${TMP_DIR}"
@@ -111,7 +111,7 @@ declare -A ARG
 
 declare -g INTERACTIVE_MODE=false
 declare -g SAVE_PRESET=false
-declare -g PRESET_FILE="${SETUP_DIR}/default.conf"
+declare -g PRESET_FILE="${PRESET_DIR}/default.conf"
 
 # --scan-aps: one-shot standalone AP survey, not a saved preset setting
 declare -g SCAN_APS_ONLY=false

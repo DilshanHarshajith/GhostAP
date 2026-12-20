@@ -108,7 +108,7 @@ save_preset() {
  
     [[ "${SAVE_PRESET}" == true ]] || return 0
     log "Saving current preset..."
-    local preset_file="${SETUP_DIR}/${PRESET_NAME:-${default_preset_name}}.conf"
+    local preset_file="${PRESET_DIR}/${PRESET_NAME:-${default_preset_name}}.conf"
     log "Saving preset to ${preset_file}"
 
 	{
@@ -139,8 +139,8 @@ parse_arguments() {
                 [[ -z "${2:-}" ]] && error "Missing argument for --preset"
                 PRESET_FILE="$2"
                 if [[ "${PRESET_FILE}" != *.* && "${PRESET_FILE}" != */* ]]; then
-                    # Bare name (e.g. "mypreset") -> load from setups dir
-                    PRESET_FILE="${SETUP_DIR}/${PRESET_FILE}.conf"
+                    # Bare name (e.g. "mypreset") -> load from presets dir
+                    PRESET_FILE="${PRESET_DIR}/${PRESET_FILE}.conf"
                 elif [[ "${PRESET_FILE}" != /* ]]; then
                     # Relative path -> resolve from working directory
                     PRESET_FILE="${WORKING_DIR}/${PRESET_FILE}"

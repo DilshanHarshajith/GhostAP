@@ -474,7 +474,7 @@ show_status() {
     [[ "${DEFAULTS[PROXY_ENABLED]}" == true ]] && echo "Proxy: ${DEFAULTS[PROXY_TYPE]:-http}://${DEFAULTS[PROXY_HOST]:-127.0.0.1}:${DEFAULTS[PROXY_PORT]} (Mode: ${DEFAULTS[PROXY_MODE]})"
     echo "Running PIDs: ${PIDS[*]}"
     echo "Config Dir: ${CONFIG_DIR}"
-    echo "Setup Dir: ${SETUP_DIR}"
+    echo "Preset Dir: ${PRESET_DIR}"
     echo "Log Dir: ${LOG_DIR}"
     echo "Temp Dir: ${TMP_DIR}"
     echo "Out Dir: ${OUT_DIR}"
