@@ -1,8 +1,43 @@
 #!/bin/bash
 
+# Record the AP interface's admin link state and global addresses before
+# GhostAP flushes and reassigns them, so cleanup can restore the host's
+# original state instead of leaving the AP IP and link up.
+_snapshot_interface_state() {
+    local iface="$1"
+    _GHOSTAP_IFACE_WAS_UP=""
+    _GHOSTAP_IFACE_ORIG_ADDRS=()
+
+    if [[ -r "/sys/class/net/${iface}/flags" ]]; then
+        local flags
+        flags=$(<"/sys/class/net/${iface}/flags")
+        (( flags & 1 )) && _GHOSTAP_IFACE_WAS_UP=true || _GHOSTAP_IFACE_WAS_UP=false
+    else
+        local link_line
+        link_line=$(ip -o link show dev "${iface}" 2>/dev/null) || return 0
+        if [[ "${link_line}" =~ \<([^>]+)\> ]]; then
+            [[ ",${BASH_REMATCH[1]}," == *",UP,"* ]] && _GHOSTAP_IFACE_WAS_UP=true || _GHOSTAP_IFACE_WAS_UP=false
+        fi
+    fi
+
+    local line
+    local -a fields
+    while IFS= read -r line; do
+        read -r -a fields <<< "${line}"
+        local addr="${fields[3]:-}"
+        [[ -n "${addr}" ]] || continue
+        local add_cmd="ip addr add ${addr}"
+        if [[ "${fields[4]:-}" == "brd" && -n "${fields[5]:-}" ]]; then
+            add_cmd+=" brd ${fields[5]}"
+        fi
+        _GHOSTAP_IFACE_ORIG_ADDRS+=("${add_cmd} dev ${iface}")
+    done < <(ip -o addr show dev "${iface}" scope global 2>/dev/null)
+}
+
 start_services() {
     log "Starting services..."
-    
+
+    _snapshot_interface_state "${DEFAULTS[INTERFACE]}"
     _GHOSTAP_INTERFACE_TOUCHED=true
     if command -v nmcli >/dev/null; then
         if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager 2>/dev/null; then

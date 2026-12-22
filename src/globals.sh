@@ -180,6 +180,8 @@ declare -g _GHOSTAP_NM_DISABLED=false
 declare -g _GHOSTAP_NM_WAS_ACTIVE=false
 declare -g _GHOSTAP_CAPTIVE_CHAINS=false
 declare -g _GHOSTAP_TC_ADDED=false
+declare -g _GHOSTAP_IFACE_WAS_UP=""
+declare -g -a _GHOSTAP_IFACE_ORIG_ADDRS=()
 declare -g ORIGINAL_IP_FORWARD=""
 
 # Known DNS-over-HTTPS (DoH) provider IPs

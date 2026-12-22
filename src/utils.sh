@@ -49,14 +49,37 @@ cleanup() {
     cleanup_vpn
     move_capture_file
 
-    # Re-enable only the interface we actually reconfigured. On early
-    # failures (bad args, missing deps) leave the host alone.
+    # Restore only the interface we actually reconfigured. Flush the AP IP
+    # GhostAP assigned and bring the link back only if it was up before we
+    # started; otherwise an ethernet AP port stays up with 192.168.<subnet>.1.
     if [[ "${_GHOSTAP_INTERFACE_TOUCHED:-false}" == true && -n "${DEFAULTS[INTERFACE]}" ]]; then
-        ip link set "${DEFAULTS[INTERFACE]}" down
-        if [[ "${DEFAULTS[ETHERNET_MODE]}" != true ]]; then
-            iw dev "${DEFAULTS[INTERFACE]}" set type managed
+        local iface="${DEFAULTS[INTERFACE]}"
+        if ! ip link set "${iface}" down 2>/dev/null; then
+            warn "Failed to bring interface ${iface} down"
+            ((cleanup_errors++))
         fi
-        ip link set "${DEFAULTS[INTERFACE]}" up
+        if [[ "${DEFAULTS[ETHERNET_MODE]}" != true ]] && command -v iw >/dev/null 2>&1; then
+            iw dev "${iface}" set type managed 2>/dev/null || warn "Failed to restore managed mode on ${iface}"
+        fi
+        if ! ip addr flush dev "${iface}" 2>/dev/null; then
+            warn "Failed to flush AP addresses from ${iface}"
+            ((cleanup_errors++))
+        fi
+
+        local cmd
+        local -a parts
+        for cmd in "${_GHOSTAP_IFACE_ORIG_ADDRS[@]}"; do
+            read -r -a parts <<< "${cmd}"
+            [[ ${#parts[@]} -gt 0 && "${parts[0]}" == "ip" ]] || continue
+            "${parts[@]}" 2>/dev/null || warn "Failed to restore original address on ${iface}: ${cmd}"
+        done
+
+        if [[ "${_GHOSTAP_IFACE_WAS_UP:-true}" == true ]]; then
+            if ! ip link set "${iface}" up 2>/dev/null; then
+                warn "Failed to bring interface ${iface} up"
+                ((cleanup_errors++))
+            fi
+        fi
     fi
     if [[ "${_GHOSTAP_NM_DISABLED:-false}" == true && -n "${DEFAULTS[INTERFACE]}" ]]; then
         if command -v nmcli >/dev/null 2>&1; then
