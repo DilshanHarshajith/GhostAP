@@ -73,10 +73,11 @@ prompt_preset_selection() {
         return 0
     fi
 
-    local prompt="Available presets:"
-    local i
+    local prompt="Available presets: "
+    local i sep=""
     for i in "${!presets[@]}"; do
-        prompt+=$'\n'"  [$((i+1))] ${presets[$i]%.conf}"
+        prompt+="${sep}[$((i+1))] ${presets[$i]%.conf}"
+        sep=$'\t'
     done
     prompt+=$'\n'"Select a preset by number (Enter to skip, #N/~N to load and edit): "
 
