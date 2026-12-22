@@ -345,9 +345,16 @@ _mon_neigh_state_online() {
 # Build the current evidence record for a MAC from this tick's maps.
 # Format: ip|hostname|signal|connected_time|rx|tx (all fields present
 # but possibly empty). IP comes from leases first, then ARP.
+# Optional previous record is used as fallback when live radio/lease/ARP
+# data disappears (e.g. WiFi client deauths but lease lingers as stale).
 _mon_merge_record() {
-    local mac="$1"
+    local mac="$1" prev="${2:-}"
     local ip="" hostname="" signal="" ctime="" rxb="" txb=""
+    local pip="" phost="" psig="" pctime="" prxb="" ptxb=""
+
+    if [[ -n "${prev}" ]]; then
+        IFS='|' read -r pip phost psig pctime prxb ptxb _ <<< "${prev}"
+    fi
 
     IFS='|' read -r ip hostname <<< "${MON_LEASE[${mac}]:-|}"
     if [[ -z "${ip}" ]]; then
@@ -370,6 +377,14 @@ _mon_merge_record() {
         [[ -n "${rxb}" ]] || rxb="${arx:-0}"
         [[ -n "${txb}" ]] || txb="${atx:-0}"
     fi
+
+    # Preserve last known values when a source disappears mid-grace-window.
+    [[ -n "${ip}" ]]       || ip="${pip}"
+    [[ -n "${hostname}" ]] || hostname="${phost}"
+    [[ -n "${signal}" ]]   || signal="${psig}"
+    [[ -n "${ctime}" ]]    || ctime="${pctime}"
+    [[ -n "${rxb}" ]]      || rxb="${prxb}"
+    [[ -n "${txb}" ]]      || txb="${ptxb}"
 
     printf '%s|%s|%s|%s|%s|%s' "${ip}" "${hostname}" "${signal}" "${ctime}" "${rxb}" "${txb}"
 }
@@ -412,16 +427,17 @@ _mon_nudge_arp() {
 # Append a join/leave/offline event to the ring buffer + the log.
 _mon_event() {
     local kind="$1" mac="$2" record="${3:-}"
-    local ip="" hostname="" signal=""
-    IFS='|' read -r ip hostname signal _ <<< "${record}"
+    local ip="" hostname="" signal="" _ctime="" rx="" tx=""
+    IFS='|' read -r ip hostname signal _ctime rx tx _ <<< "${record}"
 
     local ts
     ts="$(date '+%H:%M:%S')"
     local who="${hostname:-${ip:-<no ip>}}"
+    local usage="rx=$(_mon_format_bytes "${rx}") tx=$(_mon_format_bytes "${tx}")"
     local line=""
     case "${kind}" in
-        join)  line="${ts}  + ${mac} (${who})${signal:+, ${signal}dBm} joined" ;;
-        leave) line="${ts}  - ${mac} (${who}) left" ;;
+        join)  line="${ts}  + ${mac} (${who}) joined" ;;
+        leave) line="${ts}  - ${mac} (${who}) left (${usage})" ;;
         *) return 0 ;;
     esac
 
@@ -516,7 +532,7 @@ monitor_tick() {
 
         if _mon_armed "${mac}"; then
             MON_ARP_MISSES["${mac}"]=0
-            kept["${mac}"]="$(_mon_merge_record "${mac}")|Online"
+            kept["${mac}"]="$(_mon_merge_record "${mac}" "${rec}")|Online"
             continue
         fi
 
@@ -524,13 +540,13 @@ monitor_tick() {
         misses=$(( ${MON_ARP_MISSES[${mac}]:-0} + 1 ))
         MON_ARP_MISSES["${mac}"]=${misses}
         if (( misses >= MON_OFFLINE_THRESHOLD )); then
-            _mon_event leave "${mac}" "${rec}"
+            _mon_event leave "${mac}" "$(_mon_merge_record "${mac}" "${rec}")"
             unset MONITOR_CLIENTS["${mac}"]
             unset MON_ARP_MISSES["${mac}"]
             continue
         fi
         _mon_nudge_arp "${mac}"
-        kept["${mac}"]="$(_mon_merge_record "${mac}")|Leaving"
+        kept["${mac}"]="$(_mon_merge_record "${mac}" "${rec}")|Leaving"
     done
     MONITOR_CLIENTS=()
     for mac in "${!kept[@]}"; do
